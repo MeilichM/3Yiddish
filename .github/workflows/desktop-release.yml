@@ -48,7 +48,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libxdo-dev libssl-dev patchelf file libasound2-dev cmake clang
+            libxdo-dev libssl-dev patchelf file libasound2-dev cmake clang libgtk-layer-shell0
       - if: matrix.vulkan
         id: vulkan-sdk
         uses: actions/cache@v4
@@ -104,6 +104,11 @@ jobs:
             echo "INPUT($(ls /usr/lib/gcc/*/13/libstdc++.a))" > "$RUNNER_TEMP/cxx/libstdc++.so"
             export RUSTFLAGS="-L native=$RUNNER_TEMP/cxx"
             features="--features old-linux"
+            # The push-to-talk pill on Wayland (pill.rs) loads gtk-layer-shell: the AppImage
+            # carries it (the .deb recommends the system's).
+            layer=$(readlink -f "/usr/lib/$(uname -m)-linux-gnu/libgtk-layer-shell.so.0")
+            echo "{\"bundle\":{\"linux\":{\"appimage\":{\"files\":{\"/usr/lib/libgtk-layer-shell.so.0\":\"$layer\"}}}}}" > "$RUNNER_TEMP/linux.json"
+            features="$features --config $RUNNER_TEMP/linux.json"
           fi
           npx tauri build --bundles ${{ matrix.bundles }} $features
       # Windows builds from PowerShell, and without Git's usr\bin on the PATH: its link.exe

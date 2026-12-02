@@ -44,6 +44,11 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": {
+        "recommends": ["libgtk-layer-shell0"]
+      }
+    },
     "macOS": {
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist",

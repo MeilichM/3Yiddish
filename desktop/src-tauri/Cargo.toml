@@ -54,6 +54,15 @@ windows-sys = { version = "0.59", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Linux on Wayland: push-to-talk through the desktop's shortcuts portal (ptt.rs) and the pill as
+# a layer above every window (pill.rs, gtk-layer-shell loaded when the app starts).
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.12", default-features = false, features = ["tokio"] }
+futures-util = "0.3"
+gtk = "0.18"
+libloading = "0.8"
+tokio = { version = "1", features = ["sync"] }
+
 [features]
 # Graphics card through Vulkan (Windows, Linux). macOS always uses Metal.
 vulkan = ["three-yiddish/vulkan"]

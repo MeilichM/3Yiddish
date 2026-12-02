@@ -86,7 +86,33 @@ is typed right where your cursor is. A little pill shows while it listens. Pick 
 or combination in **Settings** (the gear), or switch it off there. While push-to-talk is on,
 closing the window keeps 3Yiddish in the tray (on a Mac, the menu bar) so the key keeps
 working. **Start with Windows** / **Open at login** starts it there when you sign in.
-Push-to-talk is made for Windows and Mac; on Linux it may not work on every desktop yet.
+
+<details>
+<summary><b>Linux</b>: push-to-talk</summary>
+
+- **X11**: works as on Windows.
+- **Wayland** (KDE, GNOME 48 and newer, Hyprland): the key goes through your
+  desktop's shortcut settings. KDE and GNOME ask you to confirm the key the first time.
+  **Hyprland** takes it from its config instead, e.g. in `~/.config/hypr/hyprland.conf`:
+
+  ```
+  bind = , F9, global, com.threeyiddish.desktop:push-to-talk
+  ```
+
+  or, with a Lua config (Omarchy), in `~/.config/hypr/bindings.lua` (a bind for the press
+  and one for the release):
+
+  ```lua
+  local three_yiddish = hl.dsp.global("com.threeyiddish.desktop:push-to-talk")
+  o.bind_hold("F9", "3Yiddish: start talking", function() hl.dispatch(three_yiddish) end,
+    "3Yiddish: stop talking", function() hl.dispatch(three_yiddish) end)
+  ```
+
+- The words are typed with `wtype` on Wayland: install it if your system has not.
+- The pill floats with `gtk-layer-shell` (in the AppImage; on Ubuntu it comes with the
+  .deb; on Arch, `pacman -S gtk-layer-shell`). Without it, or on GNOME, push-to-talk works
+  without the pill.
+</details>
 
 On a Mac, the first press asks for the microphone and for permission to type into other
 apps. Say yes to both.

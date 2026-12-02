@@ -50,9 +50,17 @@ pub fn register(app: &AppHandle, shortcut: Option<&str>) -> Result<(), String> {
     let shortcuts = app.global_shortcut();
     let _ = shortcuts.unregister_all();
     held::watch(app, 0)?;
+    #[cfg(target_os = "linux")]
+    wayland::bind(app, None);
     if let Some(s) = shortcut {
         if let Some(mask) = held::parse(s) {
             return held::watch(app, mask);
+        }
+        // Wayland gives no app the keyboard of another: the desktop's shortcuts portal does.
+        #[cfg(target_os = "linux")]
+        if wayland::active() {
+            wayland::bind(app, Some(s));
+            return Ok(());
         }
         let parsed: Shortcut = s
             .parse()
@@ -381,6 +389,165 @@ pub mod held {
                 bits |= SUPER;
             }
             bits
+        }
+    }
+}
+
+/// Push-to-talk on Wayland, where the global-shortcut plugin (X11 only) hears nothing: the
+/// shortcut is bound through the desktop's GlobalShortcuts portal, which says when it is
+/// pressed and let go. KDE and GNOME show the key the app asks for; Hyprland takes its key
+/// from its own config (`bind = , F9, global, <app>:push-to-talk`).
+#[cfg(target_os = "linux")]
+mod wayland {
+    use super::{pressed, released};
+    use crate::Core;
+    use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+    use futures_util::{StreamExt, stream};
+    use std::sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    };
+    use tauri::{AppHandle, Manager};
+    use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+    const ID: &str = "push-to-talk";
+    /// Push-to-talk is on (the portal's session stays open while it is off).
+    static ON: AtomicBool = AtomicBool::new(false);
+    /// The key last asked of the portal, and where to ask for another.
+    static ASKED: Mutex<Option<String>> = Mutex::new(None);
+    static REBIND: OnceLock<UnboundedSender<String>> = OnceLock::new();
+
+    pub fn active() -> bool {
+        std::env::var_os("WAYLAND_DISPLAY").is_some()
+    }
+
+    /// Hear `shortcut` (None: stop hearing it). The portal answers later, so a failure shows
+    /// as the shortcut's error in Settings rather than here.
+    pub fn bind(app: &AppHandle, shortcut: Option<&str>) {
+        ON.store(shortcut.is_some(), SeqCst);
+        let Some(s) = shortcut else { return };
+        let trigger = trigger(s);
+        {
+            let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+            if asked.as_deref() == Some(trigger.as_str()) {
+                return;
+            }
+            *asked = Some(trigger.clone());
+        }
+        if let Some(tx) = REBIND.get() {
+            let _ = tx.send(trigger);
+            return;
+        }
+        let (tx, rx) = unbounded_channel();
+        let _ = tx.send(trigger);
+        let _ = REBIND.set(tx);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = listen(&app, rx).await {
+                eprintln!("3Yiddish: push-to-talk through the desktop's shortcuts: {e}");
+                let core = app.state::<Arc<Core>>();
+                *core.shortcut_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                    "This desktop did not give push-to-talk a shortcut ({e}). \
+                     Recording in the window still works."
+                ));
+            }
+        });
+    }
+
+    enum Heard {
+        Down(bool),
+        Up(bool),
+        Bind(String),
+    }
+
+    async fn listen(app: &AppHandle, rx: UnboundedReceiver<String>) -> ashpd::Result<()> {
+        // The portal gives shortcuts only to an app it can name; outside a sandbox the app says
+        // its name itself (portals older than 1.19 cannot be told, and do not ask).
+        let name = &app.config().identifier;
+        entry(name);
+        if let Ok(id) = name.parse()
+            && let Err(e) = ashpd::register_host_app(id).await
+        {
+            eprintln!("3Yiddish: the desktop portal did not take the app's name: {e}");
+        }
+        let portal = GlobalShortcuts::new().await?;
+        let session = portal.create_session().await?;
+        let down = portal.receive_activated().await?.map(|a| Heard::Down(a.shortcut_id() == ID));
+        let up = portal.receive_deactivated().await?.map(|a| Heard::Up(a.shortcut_id() == ID));
+        let binds = stream::unfold(rx, |mut rx| async {
+            rx.recv().await.map(|t| (Heard::Bind(t), rx))
+        });
+        let mut heard = std::pin::pin!(stream::select(stream::select(down, up), binds));
+        while let Some(event) = heard.next().await {
+            match event {
+                Heard::Bind(trigger) => {
+                    let shortcut = NewShortcut::new(ID, "Push-to-talk: hold to speak Yiddish")
+                        .preferred_trigger(trigger.as_str());
+                    portal.bind_shortcuts(&session, &[shortcut], None).await?.response()?;
+                }
+                Heard::Down(true) if ON.load(SeqCst) => pressed(app),
+                Heard::Up(true) => released(app),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The portal knows an app by its desktop entry, named after the app's id. The packages'
+    /// entry has another name (an AppImage has none), so the app writes a hidden one of its own.
+    fn entry(id: &str) {
+        let Some(data) = std::env::var_os("XDG_DATA_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share")))
+        else {
+            return;
+        };
+        let Ok(program) = std::env::current_exe() else { return };
+        // An AppImage is started by its own file, not the program inside it (when the program
+        // is in this one: an AppImage that started the app passes its variables on).
+        let inside = std::env::var_os("APPDIR").is_some_and(|dir| program.starts_with(dir));
+        let exe = match std::env::var_os("APPIMAGE") {
+            Some(image) if inside => std::path::PathBuf::from(image),
+            _ => program,
+        };
+        let text = format!(
+            "[Desktop Entry]\nType=Application\nName=3Yiddish\nExec=\"{}\"\nIcon=3yiddish-desktop\nNoDisplay=true\n",
+            exe.display()
+        );
+        let file = data.join("applications").join(format!("{id}.desktop"));
+        if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+            let _ = std::fs::create_dir_all(data.join("applications"));
+            let _ = std::fs::write(&file, text);
+        }
+    }
+
+    /// "Control+Shift+KeyD" (the app's format) as the portal writes keys: "CTRL+SHIFT+d".
+    fn trigger(shortcut: &str) -> String {
+        shortcut
+            .split('+')
+            .map(|part| match part.trim().to_ascii_lowercase().as_str() {
+                "control" | "ctrl" => "CTRL".to_owned(),
+                "alt" | "option" => "ALT".to_owned(),
+                "shift" => "SHIFT".to_owned(),
+                "super" | "meta" | "win" | "command" | "cmd" => "LOGO".to_owned(),
+                _ => {
+                    let key = part.trim();
+                    let key = key.strip_prefix("Key").or(key.strip_prefix("Digit")).unwrap_or(key);
+                    if key.len() == 1 { key.to_ascii_lowercase() } else { key.to_owned() }
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("+")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn shortcuts_are_written_as_the_portal_writes_them() {
+            assert_eq!(super::trigger("F9"), "F9");
+            assert_eq!(super::trigger("Control+Shift+KeyD"), "CTRL+SHIFT+d");
+            assert_eq!(super::trigger("Super+Digit1"), "LOGO+1");
+            assert_eq!(super::trigger("Alt+Space"), "ALT+Space");
         }
     }
 }

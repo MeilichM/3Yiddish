@@ -850,8 +850,12 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 pub fn run() {
     // All of 3Yiddish's files (models, settings) live under its home folder, shared with the
     // terminal app, so a model downloaded by either is used by both.
-    // It stays in the folder it was started from: see `paths::use_home`.
-    if let Err(e) = paths::use_home() {
+    // On Linux it stays in the folder it was started from: see `paths::use_home`.
+    #[cfg(target_os = "linux")]
+    let home = paths::use_home();
+    #[cfg(not(target_os = "linux"))]
+    let home = paths::enter_home();
+    if let Err(e) = home {
         eprintln!("3Yiddish: cannot open its data folder: {e:#}");
     }
     tauri::Builder::default()

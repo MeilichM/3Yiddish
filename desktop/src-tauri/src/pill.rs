@@ -48,6 +48,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 pub fn show(app: &AppHandle) {
     SHOWN.fetch_add(1, SeqCst);
     let Some(window) = app.get_webview_window(LABEL) else { return };
+    // Wayland: the layer is always there, see-through until its page shows the pill (or there
+    // is no pill at all).
+    #[cfg(target_os = "linux")]
+    if win::layered().is_some() {
+        return;
+    }
     let Ok(at) = app.cursor_position() else { return };
     let Some(screen) = app
         .monitor_from_point(at.x, at.y)
@@ -123,7 +129,7 @@ mod win {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 mod win {
     use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
@@ -133,11 +139,107 @@ mod win {
         let _ = window.set_position(PhysicalPosition::new(x, y));
         let _ = window.set_size(PhysicalSize::new(w as u32, h as u32));
         let _ = window.show();
-        #[cfg(target_os = "linux")]
-        let _ = window.set_ignore_cursor_events(true);
     }
 
     pub fn away(window: &WebviewWindow) {
         let _ = window.hide();
+    }
+}
+
+/// X11 places windows where the app asks. Wayland does not: there the pill is a layer
+/// (gtk-layer-shell, the way panels and on-screen displays float), anchored to the bottom of
+/// the screen, above every window and never focused. gtk-layer-shell is loaded when the app
+/// starts, not linked, so the app also opens where it is missing (GNOME has no layers): there
+/// push-to-talk goes on without the pill, rather than with a window the desktop tiles.
+#[cfg(target_os = "linux")]
+mod win {
+    use gtk::{glib::translate::ToGlibPtr, prelude::*};
+    use std::{ffi::c_int, sync::OnceLock};
+    use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+
+    /// On Wayland: whether the pill is a layer. None on X11.
+    static LAYER: OnceLock<Option<bool>> = OnceLock::new();
+
+    pub fn layered() -> Option<bool> {
+        LAYER.get().copied().flatten()
+    }
+
+    pub fn prepare(window: &WebviewWindow) {
+        let wayland = window.gtk_window().is_ok_and(|w| WidgetExt::display(&w).backend().is_wayland());
+        let _ = LAYER.set(wayland.then(|| unsafe { layer(window) }.is_some()));
+    }
+
+    /// The pill's page moves out of the app's window (which stays hidden: as a layer, a window
+    /// made by the app's toolkit is never drawn) into a plain GTK window made a layer. The layer
+    /// stays on the screen, like the Windows pill (a web view hidden and shown again is not
+    /// drawn again): while nothing is said the page is empty and clear, and clicks and keys go
+    /// through it.
+    unsafe fn layer(window: &WebviewWindow) -> Option<()> {
+        type Win = *mut gtk::ffi::GtkWindow;
+        // The layer-shell protocol's values.
+        const OVERLAY: c_int = 3;
+        const BOTTOM: c_int = 3;
+        const NO_KEYBOARD: c_int = 0;
+        unsafe {
+            let lib = libloading::Library::new("libgtk-layer-shell.so.0").ok()?;
+            let supported = lib.get::<unsafe extern "C" fn() -> c_int>(b"gtk_layer_is_supported\0").ok()?;
+            if supported() == 0 {
+                return None;
+            }
+            let init = lib.get::<unsafe extern "C" fn(Win)>(b"gtk_layer_init_for_window\0").ok()?;
+            let namespace = lib
+                .get::<unsafe extern "C" fn(Win, *const std::ffi::c_char)>(b"gtk_layer_set_namespace\0")
+                .ok()?;
+            let level = lib.get::<unsafe extern "C" fn(Win, c_int)>(b"gtk_layer_set_layer\0").ok()?;
+            let anchor = lib.get::<unsafe extern "C" fn(Win, c_int, c_int)>(b"gtk_layer_set_anchor\0").ok()?;
+            let margin = lib.get::<unsafe extern "C" fn(Win, c_int, c_int)>(b"gtk_layer_set_margin\0").ok()?;
+            let keyboard =
+                lib.get::<unsafe extern "C" fn(Win, c_int)>(b"gtk_layer_set_keyboard_mode\0").ok()?;
+
+            let page = window.gtk_window().ok()?.child()?;
+            let pill = gtk::Window::new(gtk::WindowType::Toplevel);
+            pill.set_title("3Yiddish push-to-talk");
+            if let Some(visual) = GtkWindowExt::screen(&pill).and_then(|s| s.rgba_visual()) {
+                pill.set_visual(Some(&visual));
+            }
+            pill.set_app_paintable(true);
+            pill.connect_draw(|_, cr| {
+                cr.set_operator(gtk::cairo::Operator::Clear);
+                let _ = cr.paint();
+                gtk::glib::Propagation::Proceed
+            });
+            pill.set_size_request(super::WIDTH as i32, super::HEIGHT as i32);
+            let w: Win = pill.to_glib_none().0;
+            init(w);
+            namespace(w, c"3yiddish-pill".as_ptr());
+            level(w, OVERLAY);
+            anchor(w, BOTTOM, 1);
+            margin(w, BOTTOM, super::GAP as c_int);
+            keyboard(w, NO_KEYBOARD);
+            if let Some(parent) = page.parent().and_downcast::<gtk::Container>() {
+                parent.remove(&page);
+            }
+            pill.add(&page);
+            pill.show_all();
+            // Clicks go through it to whatever is underneath.
+            pill.input_shape_combine_region(Some(&gtk::cairo::Region::create()));
+            // Both stay for as long as the app.
+            std::mem::forget(pill);
+            std::mem::forget(lib);
+        }
+        Some(())
+    }
+
+    pub fn place(window: &WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+        let _ = window.set_size(PhysicalSize::new(w as u32, h as u32));
+        let _ = window.show();
+        let _ = window.set_ignore_cursor_events(true);
+    }
+
+    pub fn away(window: &WebviewWindow) {
+        if layered().is_none() {
+            let _ = window.hide();
+        }
     }
 }
