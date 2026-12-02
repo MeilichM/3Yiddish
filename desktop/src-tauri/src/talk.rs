@@ -28,7 +28,7 @@ fn service() -> anyhow::Result<App> {
     if let Some(app) = slot.as_ref() {
         return Ok(app.clone());
     }
-    let app = App::new(Config::load_or_default(Path::new("config.toml"))?)?;
+    let app = App::new(Config::load_or_default(&three_yiddish::paths::at("config.toml"))?)?;
     *slot = Some(app.clone());
     Ok(app)
 }

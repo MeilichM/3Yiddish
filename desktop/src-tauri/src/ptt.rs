@@ -31,7 +31,7 @@ impl Default for Settings {
 }
 
 fn file() -> PathBuf {
-    PathBuf::from("state/desktop/settings.json")
+    three_yiddish::paths::at("state/desktop/settings.json")
 }
 pub fn load() -> Settings {
     std::fs::read(file())
@@ -40,7 +40,7 @@ pub fn load() -> Settings {
         .unwrap_or_default()
 }
 pub fn save(settings: &Settings) -> anyhow::Result<()> {
-    std::fs::create_dir_all("state/desktop")?;
+    std::fs::create_dir_all(three_yiddish::paths::at("state/desktop"))?;
     std::fs::write(file(), serde_json::to_vec_pretty(settings)?)?;
     Ok(())
 }

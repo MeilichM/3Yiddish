@@ -130,7 +130,7 @@ impl Core {
 }
 
 fn recordings() -> anyhow::Result<PathBuf> {
-    let dir = std::env::current_dir()?.join("state/desktop/recordings");
+    let dir = std::path::absolute(paths::at("state/desktop/recordings"))?;
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -850,7 +850,8 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 pub fn run() {
     // All of 3Yiddish's files (models, settings) live under its home folder, shared with the
     // terminal app, so a model downloaded by either is used by both.
-    if let Err(e) = paths::enter_home() {
+    // It stays in the folder it was started from: see `paths::use_home`.
+    if let Err(e) = paths::use_home() {
         eprintln!("3Yiddish: cannot open its data folder: {e:#}");
     }
     tauri::Builder::default()

@@ -609,8 +609,11 @@ mod termux {
         /// Start without waiting: the screen flips to recording at once. Ask `failed()` later.
         pub fn start_now() -> Self {
             let failure = Arc::new(Mutex::new(None));
-            let path = std::path::absolute(format!("state/.take-{}.m4a", uuid::Uuid::new_v4()))
-                .unwrap_or_default();
+            let path = std::path::absolute(crate::paths::at(format!(
+                "state/.take-{}.m4a",
+                uuid::Uuid::new_v4()
+            )))
+            .unwrap_or_default();
             let (told, file) = (failure.clone(), path.clone());
             let starting = std::thread::spawn(move || {
                 if let Err(error) = begin(&file) {

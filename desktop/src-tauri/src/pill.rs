@@ -36,7 +36,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .focusable(false)
         .visible(false)
         .build()?;
-    // Clicks go through it to whatever is underneath.
+    // Clicks go through it to whatever is underneath. On Linux this waits for the first
+    // show: a GTK window not shown yet has no surface, and tao panics (aborting the app).
+    #[cfg(not(target_os = "linux"))]
     let _ = window.set_ignore_cursor_events(true);
     win::prepare(&window);
     Ok(())
@@ -131,6 +133,8 @@ mod win {
         let _ = window.set_position(PhysicalPosition::new(x, y));
         let _ = window.set_size(PhysicalSize::new(w as u32, h as u32));
         let _ = window.show();
+        #[cfg(target_os = "linux")]
+        let _ = window.set_ignore_cursor_events(true);
     }
 
     pub fn away(window: &WebviewWindow) {

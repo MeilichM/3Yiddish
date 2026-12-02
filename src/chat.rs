@@ -30,7 +30,7 @@ fn index_url() -> String {
 
 /// The downloaded chat: state/chat.
 pub fn root() -> PathBuf {
-    PathBuf::from("state/chat")
+    crate::paths::at("state/chat")
 }
 
 /// Which build of the helper programs this computer takes, or None where chat does not run

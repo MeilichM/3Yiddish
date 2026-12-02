@@ -222,7 +222,7 @@ pub(crate) fn take_delete(n: u32, core: Shared) -> Out<()> {
 #[tauri::command]
 pub(crate) async fn take_clip(n: u32) -> Out<Clip> {
     tauri::async_runtime::spawn_blocking(move || {
-        let path = std::env::current_dir().map_err(fail)?.join(store().audio(n));
+        let path = std::path::absolute(store().audio(n)).map_err(fail)?;
         let pcm = asr::decode(std::fs::read(&path).map_err(|_| "The recording is gone.")?)
             .map_err(fail)?;
         Ok(Clip {
