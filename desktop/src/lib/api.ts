@@ -136,6 +136,10 @@ export interface Review {
   toss: boolean;
 }
 
+/** The longest take, in seconds (the core's `audio::MAX_SECONDS`): a recording stops there by
+ * itself, so a forgotten one never keeps the microphone on. */
+export const MAX_TAKE_SECONDS = 120;
+
 export const api = {
   contributeState: () => invoke<ContributeState>("contribute_state"),
   contributeSet: (on: boolean) => invoke<{ accepted: boolean; sharing: boolean }>("contribute_set", { on }),

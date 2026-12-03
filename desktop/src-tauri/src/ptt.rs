@@ -125,10 +125,26 @@ fn press(app: &AppHandle, core: &Core) {
     if slot.is_some() {
         return; // a take started in the window is going
     }
-    *slot = Some((Recorder::start_now(), Instant::now()));
+    let began = Instant::now();
+    *slot = Some((Recorder::start_now(), began));
     core.ptt.store(true, Ordering::SeqCst);
     let _ = app.emit("ptt", Event::Recording);
     pill::show(app);
+    // The longest take: it ends there as if the key were let go. A release can go missing
+    // (the computer slept, the screen locked, the system kept the key), and the microphone
+    // must not stay on until the next press.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(three_yiddish::audio::MAX_SECONDS.into()));
+        let core = app.state::<Arc<Core>>().inner().clone();
+        let same = core
+            .recording
+            .lock()
+            .is_ok_and(|s| s.as_ref().is_some_and(|(_, at)| *at == began));
+        if same {
+            release(app, core);
+        }
+    });
 }
 
 fn release(app: AppHandle, core: Arc<Core>) {

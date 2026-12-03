@@ -52,6 +52,10 @@ mod native {
         data: Vec<f32>,
         /// A take is being recorded: keep everything.
         keeping: bool,
+        /// When the newest take began. A take that runs far past its limit was forgotten
+        /// (a key release that never came, an app that stopped asking): the microphone then
+        /// closes by itself, however the take ends later.
+        began: Option<Instant>,
         /// When sound last arrived, and the longest wait between two arrivals lately.
         last: Option<Instant>,
         gap: Duration,
@@ -59,6 +63,10 @@ mod native {
 
     /// The open microphone, and how many takes are using it.
     static MIC: Mutex<Option<(Arc<Mic>, usize)>> = Mutex::new(None);
+
+    /// A take this long past its limit was forgotten by whoever started it: the microphone
+    /// closes, so it can never stay on for hours (keeping the Mac awake, draining the battery).
+    const FORGOTTEN: Duration = Duration::from_secs(MAX_SECONDS as u64 + 15);
 
     /// Nothing to do: the microphone already closes as soon as the last take ends (the
     /// terminal app calls this after a quiet while).
@@ -69,6 +77,7 @@ mod native {
         let mut slot = MIC.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((mic, users)) = slot.as_mut()
             && mic.failed().is_none()
+            && !mic.closed.load(Ordering::SeqCst)
         {
             *users += 1;
             return mic.clone();
@@ -97,6 +106,11 @@ mod native {
                     let _ = own.format.set((rate, channels));
                     while !own.closed.load(Ordering::SeqCst) && own.failed().is_none() {
                         std::thread::sleep(Duration::from_millis(50));
+                        if own.forgotten() {
+                            // What was recorded stays for the take's `stop`; the next take
+                            // opens the microphone afresh.
+                            own.closed.store(true, Ordering::SeqCst);
+                        }
                     }
                 }
                 Err(e) => fail(e.to_string()),
@@ -123,6 +137,12 @@ mod native {
     impl Mic {
         fn failed(&self) -> Option<String> {
             self.failure.lock().ok().and_then(|f| f.clone())
+        }
+        /// A take is still going long after its limit.
+        fn forgotten(&self) -> bool {
+            self.tape
+                .lock()
+                .is_ok_and(|t| t.keeping && t.began.is_some_and(|at| at.elapsed() > FORGOTTEN))
         }
         /// Sound from the device: kept for the take, or only its last moment.
         fn hear(&self, data: &mut dyn Iterator<Item = f32>) {
@@ -184,6 +204,7 @@ mod native {
             let cold = mic.format.get().is_none();
             if let Ok(mut tape) = mic.tape.lock() {
                 tape.keeping = true;
+                tape.began = Some(Instant::now());
             }
             Self {
                 mic,

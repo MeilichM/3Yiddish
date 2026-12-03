@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, Copy, Download, MessageCircle, Mic, RotateCcw, SquarePen, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, message, type ChatTurn } from "@/lib/api";
+import { api, MAX_TAKE_SECONDS, message, type ChatTurn } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -250,9 +250,13 @@ export function TalkView({ canHear }: { canHear: boolean }) {
       }
       setSeconds(l.seconds);
       setLevels((prev) => [...prev.slice(1), l.level]);
+      if (l.seconds >= MAX_TAKE_SECONDS) {
+        clearInterval(timer);
+        void stop();
+      }
     }, 60);
     return () => clearInterval(timer);
-  }, [recording, cancel]);
+  }, [recording, cancel, stop]);
 
   // Hold Space to talk (when not typing); Esc cancels.
   useEffect(() => {

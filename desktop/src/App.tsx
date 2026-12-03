@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ChevronDown, Download, FileAudio, LoaderCircle, MessageCircle, Mic, Settings } from "lucide-react";
 import { Wordmark } from "@/components/brand";
 import { toast } from "sonner";
-import { api, message, type Compute, type Family, type Listed, type Progress, type Status } from "@/lib/api";
+import { api, MAX_TAKE_SECONDS, message, type Compute, type Family, type Listed, type Progress, type Status } from "@/lib/api";
 import { Composer } from "@/components/composer";
 import { ContributeView } from "@/components/contribute";
 import { EntryView, type Entry } from "@/components/entry";
@@ -326,9 +326,13 @@ export default function App() {
       }
       setSeconds(l.seconds);
       setLevels((prev) => [...prev.slice(1), l.level]);
+      if (l.seconds >= MAX_TAKE_SECONDS) {
+        clearInterval(timer);
+        void stop();
+      }
     }, 60);
     return () => clearInterval(timer);
-  }, [recording, cancel]);
+  }, [recording, cancel, stop]);
 
   // Hold Space to talk; Esc cancels. (Contribute has its own keys.)
   useEffect(() => {

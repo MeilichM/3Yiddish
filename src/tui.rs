@@ -452,6 +452,47 @@ fn save_take(recorder: crate::audio::Recorder, path: PathBuf, tx: &mpsc::Unbound
         let _ = tx.send(Update::Recorded(path, saved.map_err(|e| e.to_string())));
     });
 }
+/// Quit when the terminal is gone, without waiting to be told. A closed terminal window
+/// normally sends a hang-up, but it can go missing (a shell set not to pass it on, `nohup`, a
+/// blocked signal), and then the keyboard reader (crossterm) reads the dead terminal over and
+/// over: a whole processor core, and a microphone left on, for as long as the computer runs.
+/// Signs it is gone: the terminal says it hung up, the input is no longer a terminal, or the
+/// program that started this one ended (the shell went with its window). Then the app ends
+/// the way a hang-up ends it.
+#[cfg(unix)]
+fn watch_terminal() {
+    use std::io::IsTerminal;
+    let parent = std::os::unix::process::parent_id();
+    // Asks only about the state of the input, never takes a key from it. macOS reports the
+    // hang-up only to someone asking about input (POLLIN), so it asks that, and looks only
+    // for the hang-up.
+    let hung_up = || {
+        let mut input = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        (unsafe { libc::poll(&mut input, 1, 0) }) > 0
+            && input.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+    };
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if hung_up()
+                || !std::io::stdin().is_terminal()
+                || std::os::unix::process::parent_id() != parent
+            {
+                break;
+            }
+        }
+        // The same goodbye as a hang-up (see `run`): the phone's page comes off, chat's helpers stop.
+        unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+        // Should that tidying hang, end anyway.
+        std::thread::sleep(Duration::from_secs(10));
+        crate::chat::stop();
+        std::process::exit(1);
+    });
+}
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
@@ -1022,6 +1063,8 @@ fn terminal(
         bail!("The app needs an interactive terminal; use CLI commands in scripts");
     }
     quiet_stderr();
+    #[cfg(unix)]
+    watch_terminal();
     let mut terminal = ratatui::init();
     let _restore = Restore;
     // Whatever was on the screen before (a terminal left in a half state) goes.

@@ -30,6 +30,8 @@ enum Take {
 
 struct Dictation {
     recorder: Option<Take>,
+    /// Counts takes, so a take's time limit ends that take only.
+    take: u64,
     server: String,
     engine: Option<crate::asr::Engine>,
 }
@@ -40,6 +42,7 @@ type Shared = Arc<Mutex<Dictation>>;
 pub fn run(key: &str, server: &str) -> Result<()> {
     let state: Shared = Arc::new(Mutex::new(Dictation {
         recorder: None,
+        take: 0,
         server: server.trim_end_matches('/').to_owned(),
         engine: None,
     }));
@@ -111,7 +114,24 @@ fn press(state: &Shared) {
         return; // key auto-repeat
     }
     match crate::audio::Recorder::start() {
-        Ok(r) => s.recorder = Some(Take::Pc(r)),
+        Ok(r) => {
+            s.recorder = Some(Take::Pc(r));
+            s.take += 1;
+            // The longest take ends by itself, as if the key were let go: a release can go
+            // missing (sleep, a locked screen), and the microphone must not stay on.
+            let (state, take) = (state.clone(), s.take);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(
+                    crate::audio::MAX_SECONDS.into(),
+                ));
+                if state
+                    .lock()
+                    .is_ok_and(|s| s.take == take && s.recorder.is_some())
+                {
+                    release(&state);
+                }
+            });
+        }
         // Developer machines only (no PC mic there): the paired phone stands in.
         Err(pc) if !crate::paths::at("state/read-aloud.txt").is_file() => eprintln!("{pc}"),
         Err(pc) => match phone_start(&s.server) {
