@@ -7,6 +7,7 @@ mod permissions;
 mod pill;
 mod ptt;
 mod talk;
+mod update;
 
 use serde::Serialize;
 use std::{
@@ -866,6 +867,7 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN]),
         ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| ptt::handle(app, event))
@@ -964,6 +966,8 @@ pub fn run() {
             talk::chat_download,
             talk::chat_send,
             talk::chat_hear,
+            update::update_check,
+            update::update_install,
         ])
         .build(tauri::generate_context!())
         .expect("error while building 3Yiddish")
@@ -984,9 +988,10 @@ pub fn run() {
                 // speech model stays loaded for the app's lifetime (and a worker may hold one),
                 // so leave without the destructors; everything worth keeping is written above.
                 #[cfg(target_os = "macos")]
-                unsafe {
-                    libc::_exit(0)
-                };
+                {
+                    update::relaunch_if_updating();
+                    unsafe { libc::_exit(0) };
+                }
             }
         });
 }

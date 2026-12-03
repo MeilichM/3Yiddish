@@ -4,6 +4,7 @@ import { ChevronDown, Download, FileAudio, LoaderCircle, MessageCircle, Mic, Set
 import { Wordmark } from "@/components/brand";
 import { toast } from "sonner";
 import { api, MAX_TAKE_SECONDS, message, type Compute, type Family, type Listed, type Progress, type Status } from "@/lib/api";
+import { AppUpdate } from "@/components/app-update";
 import { Composer } from "@/components/composer";
 import { ContributeView } from "@/components/contribute";
 import { EntryView, type Entry } from "@/components/entry";
@@ -675,6 +676,8 @@ export default function App() {
               {brand}
             </div>
           )}
+          {/* A newer version of the app: never gives way, so it is always seen. */}
+          <AppUpdate busy={recording} />
           {/* Chat: talk to it in Yiddish (its download is offered on first use). */}
           {ready && talkable && (
             <span data-give-way="talk" className="flex shrink-0">

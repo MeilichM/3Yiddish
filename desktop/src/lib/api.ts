@@ -205,6 +205,13 @@ export const api = {
   chatSend: (messages: ChatTurn[]) => invoke<string>("chat_send", { messages }),
   /** A spoken chat message's words; the recording is deleted after. */
   chatHear: (path: string) => invoke<string>("chat_hear", { path }),
+
+  /** The app's newer version on GitHub, or null when this one is the latest. */
+  updateCheck: () => invoke<string | null>("update_check"),
+  /** Download, install and open the newer version found by `updateCheck`. */
+  updateInstall: () => invoke<void>("update_install"),
+  onUpdateProgress: (f: (p: { done: number; total: number | null }) => void): Promise<UnlistenFn> =>
+    listen<{ done: number; total: number | null }>("update-progress", (e) => f(e.payload)),
 };
 
 /** Tauri rejects with the Rust error string; anything else becomes readable too. */

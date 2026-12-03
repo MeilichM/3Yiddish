@@ -9,7 +9,16 @@ globalThis.fs = fs;
 const [name, code = ""] = process.argv.slice(2);
 const home = process.env.TESTHOME || path.join(process.env.TEMP || ".", "3y-desktop-test");
 const browser = await chromium.connectOverCDP("http://localhost:9333");
-const page = browser.contexts()[0].pages()[0];
+// The main window, not the push-to-talk pill: both load the same address, and their order
+// varies (a release build often lists the pill first). Only the main window has a header.
+const pages = browser.contexts()[0].pages();
+let page = pages[0];
+for (const p of pages) {
+  if (await p.evaluate(() => !!document.querySelector("header")).catch(() => false)) {
+    page = p;
+    break;
+  }
+}
 const logs = [];
 page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
 try {

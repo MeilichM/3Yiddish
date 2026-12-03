@@ -143,8 +143,34 @@ jobs:
                 cp "$f" "out/$to"
               done
           done
+          # The app's Update button installs this on a Mac: the app itself, packed (the .dmg is
+          # for a first install by hand).
+          if [ "$RUNNER_OS" = macOS ]; then
+            COPYFILE_DISABLE=1 tar -czf "out/3Yiddish-Desktop-${{ matrix.name }}.app.tar.gz" \
+              -C desktop/src-tauri/target/release/bundle/macos 3Yiddish.app
+          fi
           ls -la out
           test -n "$(ls out)"
+      # Each file the Update button installs is signed; the app checks the signature against the
+      # public key in tauri.conf.json and refuses anything else. A tag without the key fails here
+      # rather than publish a release the app could never update to.
+      - name: Sign for the Update button
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "No TAURI_SIGNING_PRIVATE_KEY secret: the files are not signed."
+            [ "$GITHUB_REF_TYPE" != tag ] || exit 1
+            exit 0
+          fi
+          for f in out/*-setup.exe out/*.app.tar.gz out/*.AppImage out/*.deb; do
+            [ -e "$f" ] || continue
+            (cd desktop && npx tauri signer sign "../$f")
+            test -s "$f.sig"
+          done
+          ls -la out
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.name }}
@@ -160,6 +186,33 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # latest.json: where the app's Update button finds the newest version, with each system's
+      # file and its signature (the signatures go inside it, not on the release page).
+      - name: Update manifest
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          base="https://github.com/${{ github.repository }}/releases/download/$GITHUB_REF_NAME"
+          entry() { # file → {"signature", "url"}
+            jq -n --rawfile sig "dist/$1.sig" --arg url "$base/$1" '{signature: $sig, url: $url}'
+          }
+          platforms='{}'
+          add() { # key file
+            [ -e "dist/$2.sig" ] || { echo "missing signature for $2" >&2; exit 1; }
+            platforms=$(jq --arg k "$1" --argjson e "$(entry "$2")" '. + {($k): $e}' <<<"$platforms")
+          }
+          add windows-x86_64-nsis 3Yiddish-Desktop-windows-x64-setup.exe
+          add windows-x86_64 3Yiddish-Desktop-windows-x64-setup.exe
+          add darwin-aarch64-app 3Yiddish-Desktop-macos-apple-silicon.app.tar.gz
+          add darwin-aarch64 3Yiddish-Desktop-macos-apple-silicon.app.tar.gz
+          add linux-x86_64-appimage 3Yiddish-Desktop-linux-x64.AppImage
+          add linux-x86_64 3Yiddish-Desktop-linux-x64.AppImage
+          add linux-x86_64-deb 3Yiddish-Desktop-linux-x64.deb
+          jq -n --arg v "$v" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson p "$platforms" \
+            '{version: $v, notes: "", pub_date: $date, platforms: $p}' > latest.json
+          rm dist/*.sig
+          mv latest.json dist/
+          cat dist/latest.json
       - run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - env:
           GH_TOKEN: ${{ github.token }}

@@ -9,6 +9,9 @@ The 3Yiddish desktop app: talk Yiddish, get Yiddish text, on your own computer. 
 | Mac, Apple chip (M1 and newer) | `3Yiddish-Desktop-macos-apple-silicon.dmg` |
 | Linux | `3Yiddish-Desktop-linux-x64.AppImage`, or the `.deb` for Ubuntu/Debian/Mint |
 
+Already have the app? It shows an **Update** button when a new version is out. The
+`.app.tar.gz` and `latest.json` files are for that button; there is no need to download them.
+
 The apps are not signed with a paid certificate yet, so Windows and macOS warn the first time.
 The [README](https://github.com/MeilichM/3Yiddish#get-it) shows how to get past that.
 
@@ -16,7 +19,13 @@ The [README](https://github.com/MeilichM/3Yiddish#get-it) shows how to get past 
 recording; two speech models to switch between; push-to-talk that types Yiddish into any
 program (F9 by default); Chat that answers in Yiddish; Contribute; light and dark mode.
 
-**New in 0.6.2 (Linux only; Windows and Mac are unchanged):** the AppImage and the .deb open
-instead of crashing at start, and push-to-talk works on Wayland desktops (KDE, GNOME 48+,
-Hyprland), with its pill floating at the bottom of the screen. Hyprland needs one line in its
-config: see the [README](https://github.com/MeilichM/3Yiddish#type-yiddish-anywhere-push-to-talk).
+**New in 0.6.3:**
+- **Battery fix.** A recording left running (or a push-to-talk key that never let go) now stops
+  by itself after 2 minutes, so the microphone no longer stays on and the computer can sleep.
+- **Update button.** From this version on, the app shows an **Update** button when a newer
+  version is out; one click downloads it, installs it and reopens the app. (This one time,
+  download 0.6.3 by hand.)
+
+**0.6.2 (Linux):** the AppImage and the .deb open instead of crashing at start, and push-to-talk
+works on Wayland desktops (KDE, GNOME 48+, Hyprland). Hyprland needs one line in its config: see
+the [README](https://github.com/MeilichM/3Yiddish#type-yiddish-anywhere-push-to-talk).
