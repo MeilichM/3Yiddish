@@ -24,7 +24,7 @@ jobs:
           - { os: windows-latest, name: windows-x64, bundles: nsis, vulkan: true }
           # Macs with an Apple chip only; Intel Macs are not released. macos-26, not 15: GitHub's
           # macos-15 Apple-chip machines were too scarce to start a job (Nov 2026); macos-14 is retired.
-          - { os: macos-26, name: macos-apple-silicon, bundles: dmg }
+          - { os: macos-26, name: macos-apple-silicon, bundles: "app,dmg" }
           - { os: ubuntu-22.04, name: linux-x64, bundles: "appimage,deb" }
     runs-on: ${{ matrix.os }}
     steps:
