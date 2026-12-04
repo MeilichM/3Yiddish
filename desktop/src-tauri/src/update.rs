@@ -6,7 +6,7 @@
 //! public key in tauri.conf.json, so only files the project made are ever installed.
 //! To test against another `latest.json`, build with `--config` setting `plugins.updater.endpoints`
 //! (plus `dangerousInsecureTransportProtocol` for a plain http one).
-use crate::{Out, contribute, fail, talk};
+use crate::{Out, contribute, fail};
 use serde::Serialize;
 use std::sync::{
     Mutex,
@@ -21,11 +21,10 @@ static FOUND: Mutex<Option<Update>> = Mutex::new(None);
 static RESTARTING: AtomicBool = AtomicBool::new(false);
 
 /// Before the app closes for its new version: what quitting does anyway (shared
-/// transcriptions go, chat's helpers stop), since on Windows the installer closes the app
-/// without the usual goodbye.
+/// transcriptions go), since on Windows the installer closes the app without the usual
+/// goodbye.
 fn tidy() {
     contribute::flush();
-    talk::stop();
 }
 
 fn updater(app: &AppHandle) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {

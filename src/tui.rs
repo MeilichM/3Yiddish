@@ -1,4 +1,4 @@
-//! The app's screen: one chat of recordings and their transcripts. The speech model stays
+//! The app's screen: one list of recordings and their transcripts. The speech model stays
 //! behind the local HTTP service.
 use anyhow::{Context, Result, bail};
 use crossterm::event::{
@@ -23,10 +23,8 @@ mod playground;
 use playground::{Page, PlayClick, ShareCard};
 enum Update {
     Status(Value),
-    /// A transcript (or, in chat, the reply) from the service, or why there is none.
+    /// A transcript from the service, or why there is none.
     Done(Result<Value, String>),
-    /// Chat: what the service heard in the recording just sent, shown as the user's words.
-    Heard(String),
     /// Newer app release / newer (or first) model found by the background check.
     Available(Option<String>, Option<String>),
     /// Progress or result of an app/model update, shown as the notice line.
@@ -35,10 +33,6 @@ enum Update {
     Catalog(Vec<crate::model::Listing>),
     /// A download under way: what it is, bytes done and bytes in all.
     Progress(String, u64, u64),
-    /// How much chat takes to download here, found in the background.
-    ChatSize(Option<u64>),
-    /// Chat finished downloading: the app moves to it.
-    ChatReady,
     /// An audio file chosen with the attach button (None: cancelled or no picker).
     Picked(Option<String>),
     /// A finished take: its file, length in seconds and loudness over time (for the voice
@@ -203,12 +197,6 @@ struct Screen {
     plain_log: Vec<(bool, String)>,
     /// Sent recordings and files, by their place in `plain_log`: shown as voice notes.
     voices: std::collections::HashMap<usize, Voice>,
-    /// Chatting (true) or writing down what is said (false). The messages, voice notes and
-    /// draft of the one not showing wait in `other_*`.
-    chat: bool,
-    other_log: Vec<(bool, String)>,
-    other_voices: std::collections::HashMap<usize, Voice>,
-    other_input: String,
     /// The voice note being listened to.
     voice_play: Option<VoicePlay>,
     /// Microphone loudness over the current recording, one value per screen refresh.
@@ -245,10 +233,6 @@ struct Screen {
     model_card: Option<usize>,
     /// A download under way: what it is, bytes done and bytes in all.
     progress: Option<(String, u64, u64)>,
-    /// How much chat takes to download here (None: not known, or chat does not run here).
-    chat_size: Option<u64>,
-    /// The question to download chat.
-    chat_card: bool,
     /// Termux with the phone's own font: offer the font in which Yiddish letters read well.
     font_offer: bool,
     upgrading: bool,
@@ -296,12 +280,13 @@ struct Resume {
     /// it, or where the playground is off: the playground then opens first.
     #[serde(default)]
     playground_view: Option<bool>,
-    /// Chat was showing, and the messages and draft of the side that was not.
-    #[serde(default)]
+    /// From a version that had Chat: Chat was showing, so the transcriptions (and what was
+    /// being typed for them) are these, not `plain_log` and `input`.
+    #[serde(default, skip_serializing)]
     chat: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     other_log: Vec<(bool, String)>,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     other_input: String,
 }
 impl Resume {
@@ -311,15 +296,9 @@ impl Resume {
             playground_view: s.playground.then_some(s.play.view),
             input: s.input.clone(),
             plain_log: s.plain_log.clone(),
-            chat: s.chat,
-            // Without its voice notes: a recording that was sent shows as its text only.
-            other_log: s
-                .other_log
-                .iter()
-                .filter(|(_, text)| !text.is_empty())
-                .cloned()
-                .collect(),
-            other_input: s.other_input.clone(),
+            chat: false,
+            other_log: Vec::new(),
+            other_input: String::new(),
             // The chat's voice notes only (a playground take is fetched again).
             voices: s
                 .voices
@@ -331,11 +310,15 @@ impl Resume {
     }
     fn apply(self, s: &mut Screen) {
         s.pair_view = self.pair_view;
+        if self.chat {
+            // The chat's messages are dropped; the transcriptions come back without their
+            // voice notes, as an older version carried them.
+            s.input = self.other_input;
+            s.plain_log = self.other_log;
+            return;
+        }
         s.input = self.input;
         s.plain_log = self.plain_log;
-        s.chat = self.chat;
-        s.other_log = self.other_log;
-        s.other_input = self.other_input;
         s.voices = self
             .voices
             .into_iter()
@@ -485,11 +468,10 @@ fn watch_terminal() {
                 break;
             }
         }
-        // The same goodbye as a hang-up (see `run`): the phone's page comes off, chat's helpers stop.
+        // The same goodbye as a hang-up (see `run`): the phone's page comes off.
         unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
         // Should that tidying hang, end anyway.
         std::thread::sleep(Duration::from_secs(10));
-        crate::chat::stop();
         std::process::exit(1);
     });
 }
@@ -627,10 +609,6 @@ enum Click {
     GetModel(usize),
     /// Leave the download question.
     ModelNotNow,
-    /// Download chat, from its question.
-    GetChat,
-    /// Chat, or write down what is said.
-    Mode,
     GetFont,
     Compute,
     Attach,
@@ -698,58 +676,9 @@ fn hit_at(hits: &[Hit], x: u16, y: u16) -> Option<Click> {
         .map(|h| h.action)
 }
 type Control<'a> = (&'a str, Click, bool);
-/// Work for the service: a recording or file to write down, or a chat turn.
+/// Work for the service: a recording or file to write down.
 enum Job {
     Transcribe(PathBuf),
-    /// The chat so far (sent by the user, text), ending in what the user just typed; or, with
-    /// `audio`, in what that recording says once it is written down.
-    Chat {
-        log: Vec<(bool, String)>,
-        audio: Option<PathBuf>,
-    },
-}
-/// One chat turn: the recording (if any) is written down first, then the whole chat goes to
-/// the service's chat model. Returns the reply as `{"text": ...}`.
-async fn chat(
-    client: &reqwest::Client,
-    base: &str,
-    mut log: Vec<(bool, String)>,
-    audio: Option<&Path>,
-    heard: &mpsc::UnboundedSender<Update>,
-) -> Result<Value> {
-    if let Some(path) = audio {
-        let said = transcribe(client, base, path).await?["text"]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        if said.is_empty() {
-            bail!("Could not hear anything.");
-        }
-        let _ = heard.send(Update::Heard(said.clone()));
-        log.push((true, said));
-    }
-    // The last turns only: what a small model can keep in mind.
-    let from = log.len().saturating_sub(12);
-    let from = (from..log.len()).find(|&i| log[i].0).unwrap_or(from);
-    let messages: Vec<Value> = log[from..]
-        .iter()
-        .filter(|(_, text)| !text.trim().is_empty())
-        .map(|(user, text)| json!({"role": if *user { "user" } else { "assistant" }, "content": text}))
-        .collect();
-    let answer = json_response(
-        client
-            .post(format!("{base}/v1/chat/completions"))
-            .json(&json!({"messages": messages}))
-            .send()
-            .await?,
-    )
-    .await?;
-    let reply = answer
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .context("No reply")?;
-    Ok(json!({"text": reply}))
 }
 /// "Downloading our Whisper-based model ▕██████░░░░░░░░░░▏ 37%".
 fn progress_bar(what: &str, done: u64, total: u64) -> String {
@@ -781,32 +710,6 @@ fn offer(state: &Screen) -> Option<(Click, &'static str)> {
     } else {
         None
     }
-}
-/// Chat runs here but is not downloaded yet: the Chat button asks to download it.
-fn chat_missing(state: &Screen) -> bool {
-    state.status.as_ref().is_some_and(|s| {
-        s.pointer("/components/schmooze/status")
-            .and_then(Value::as_str)
-            == Some("not-installed")
-    })
-}
-/// Does the service have a chat model set up, or one to download? Then there is a Chat
-/// button.
-fn chat_offered(state: &Screen) -> bool {
-    state.status.as_ref().is_some_and(|s| {
-        s.pointer("/components/schmooze/status")
-            .and_then(Value::as_str)
-            .is_some_and(|status| status != "placeholder")
-    })
-}
-/// Switch between writing down and chatting: each keeps its own messages and its own draft.
-fn switch_mode(state: &mut Screen) {
-    state.chat = !state.chat;
-    std::mem::swap(&mut state.plain_log, &mut state.other_log);
-    std::mem::swap(&mut state.voices, &mut state.other_voices);
-    std::mem::swap(&mut state.input, &mut state.other_input);
-    state.voice_play = None;
-    state.copied = None;
 }
 
 /// Is this playground button on the screen just drawn?
@@ -930,18 +833,7 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
     let (close_client, close_base) = (client.clone(), base.clone());
     let worker = tokio::spawn(async move {
         while let Some(job) = pending.recv().await {
-            let path = match job {
-                Job::Transcribe(path) => path,
-                Job::Chat { log, audio } => {
-                    let result = chat(&client, &base, log, audio.as_deref(), &done_tx)
-                        .await
-                        .map_err(|e| e.to_string());
-                    if done_tx.send(Update::Done(result)).is_err() {
-                        break;
-                    }
-                    continue;
-                }
-            };
+            let Job::Transcribe(path) = job;
             let started = std::time::Instant::now();
             let result = transcribe(&client, &base, &path)
                 .await
@@ -1041,8 +933,6 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
             .send()
             .await;
     }
-    // Chat's helpers end with the app (the refreshed app starts them again when needed).
-    crate::chat::stop();
     if let Some(path) = exit.refresh {
         let error = reload(&path);
         let _ = std::fs::remove_file(path);
@@ -1098,9 +988,6 @@ fn terminal(
         let _ = check_tx.send(Update::Catalog(crate::model::catalog(
             &crate::paths::models(),
         )));
-        if crate::chat::installed().is_none() {
-            let _ = check_tx.send(Update::ChatSize(crate::chat::size().ok().flatten()));
-        }
     });
     let mut state = Screen {
         model_switch: model_switch_label(&[]),
@@ -1238,12 +1125,6 @@ fn terminal(
                 Update::Progress(label, done, total) => {
                     state.progress = Some((label, done, total));
                 }
-                Update::ChatSize(size) => state.chat_size = size,
-                Update::ChatReady => {
-                    if !state.chat {
-                        switch_mode(&mut state);
-                    }
-                }
                 Update::Upgrade(text, finished) => {
                     state.notice = text;
                     // The same words again (a second try) stay up for their full time.
@@ -1273,14 +1154,7 @@ fn terminal(
                                     voice.peaks = peaks(&levels);
                                 }
                             }
-                            jobs.send(if state.chat {
-                                Job::Chat {
-                                    log: state.plain_log.clone(),
-                                    audio: Some(path),
-                                }
-                            } else {
-                                Job::Transcribe(path)
-                            })?;
+                            jobs.send(Job::Transcribe(path))?;
                             state.busy = true;
                         }
                         Err(error) => {
@@ -1315,7 +1189,6 @@ fn terminal(
                         state.pending_key = Some(KeyCode::Enter);
                     }
                 }
-                Update::Heard(said) => state.plain_log.push((true, said)),
                 Update::Done(result) => {
                     state.busy = false;
                     match result {
@@ -1509,12 +1382,7 @@ fn terminal(
             }
         }
         // The download question: Enter downloads, Esc is Not now; nothing is typed.
-        let asking = if state.chat_card {
-            Some(Click::GetChat)
-        } else {
-            state.model_card.map(Click::GetModel)
-        };
-        if let Some(get) = asking
+        if let Some(get) = state.model_card.map(Click::GetModel)
             && state.share_card.is_none()
             && !recording(&state)
         {
@@ -1650,22 +1518,7 @@ fn terminal(
                     );
                     state.plain_log.push((true, String::new()));
                     state.input.clear();
-                    jobs.send(if state.chat {
-                        Job::Chat {
-                            log: state.plain_log.clone(),
-                            audio: Some(PathBuf::from(text)),
-                        }
-                    } else {
-                        Job::Transcribe(PathBuf::from(text))
-                    })?;
-                    state.busy = true;
-                } else if state.chat && !demo {
-                    state.plain_log.push((true, text));
-                    state.input.clear();
-                    jobs.send(Job::Chat {
-                        log: state.plain_log.clone(),
-                        audio: None,
-                    })?;
+                    jobs.send(Job::Transcribe(PathBuf::from(text)))?;
                     state.busy = true;
                 } else if demo {
                     state.plain_log.push((true, text));
@@ -1740,8 +1593,6 @@ fn click(
             if action == PlayClick::Toggle && state.play.view != was && state.notice.is_empty() {
                 state.notice = if state.play.view {
                     "Contribute: say a few things and fix the words."
-                } else if state.chat {
-                    "Back to the chat."
                 } else {
                     "Back to transcribing."
                 }
@@ -1854,47 +1705,6 @@ fn click(
             });
             return Ok(None);
         }
-        Click::Mode if !state.chat && chat_missing(state) => {
-            // Chat is not here yet: ask before downloading it.
-            match state.chat_size {
-                Some(_) => state.chat_card = true,
-                None => {
-                    state.notice =
-                        "Chat cannot be downloaded right now; check the connection.".into()
-                }
-            }
-            return Ok(None);
-        }
-        Click::GetChat => {
-            state.chat_card = false;
-            state.upgrading = true;
-            state.progress = Some(("chat".into(), 0, state.chat_size.unwrap_or(0)));
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let result = crate::chat::pull(&mut |done, total| {
-                    let _ = tx.send(Update::Progress("chat".into(), done, total));
-                });
-                let text = match result {
-                    Ok(()) => {
-                        let _ = tx.send(Update::ChatReady);
-                        "Chat is ready: talk or type, and it answers in Yiddish.".to_owned()
-                    }
-                    Err(e) => crate::model::plain_error(&e),
-                };
-                let _ = tx.send(Update::Upgrade(text, true));
-            });
-            return Ok(None);
-        }
-        Click::Mode => {
-            switch_mode(state);
-            state.notice = if state.chat {
-                "Chat: talk or type, and it answers."
-            } else {
-                "Transcribe: it writes down what you say."
-            }
-            .into();
-            return Ok(None);
-        }
         Click::SwitchModel if !state.catalog.is_empty() => {
             let root = crate::paths::models();
             let now = crate::model::current(&root).map(|(v, ..)| v);
@@ -1919,7 +1729,6 @@ fn click(
         }
         Click::ModelNotNow => {
             state.model_card = None;
-            state.chat_card = false;
             return Ok(None);
         }
         Click::GetModel(index) => {
@@ -2028,10 +1837,6 @@ fn plain_alert(error: &str) -> String {
     };
     if said.starts_with("No Transcribe model yet") {
         "No model yet: click the arrow at the top first.".into()
-    } else if said.starts_with("Model endpoint could not be reached")
-        || said.starts_with("Translation worker is unreachable")
-    {
-        "The chat model is not running.".into()
     } else {
         said.to_owned()
     }
@@ -2722,15 +2527,6 @@ fn text_plate(frame: &mut Frame, area: Rect, text: &str, color: Color) {
         );
     }
 }
-/// The picture and the character for what the app is doing: a speech bubble for chat, a
-/// written page for transcribing.
-fn mode_icon(chat: bool) -> (&'static str, &'static [&'static str]) {
-    if chat {
-        ("chat", &["❝"])
-    } else {
-        ("page", &["¶"])
-    }
-}
 /// The picture and the character that stand for a model on its button.
 fn model_icon(label: &str) -> (&'static str, &'static [&'static str]) {
     match label {
@@ -3122,9 +2918,6 @@ fn draw_plain(frame: &mut Frame, state: &Screen) -> Vec<Hit> {
             ),
         );
     }
-    if chat_offered(state) {
-        tools.insert(0, ("mode", Click::Mode, !state.busy && !active));
-    }
     let mut x = area.right();
     for (icon, color, action, enabled) in [
         (("close", "✕"), THEME_RECORD, Click::Key(KeyCode::Esc), true),
@@ -3157,7 +2950,7 @@ fn draw_plain(frame: &mut Frame, state: &Screen) -> Vec<Hit> {
     // and an alert all come before it.
     // A chip's columns and the gap after it.
     let tool_columns = |(label, action, _): &Control| {
-        if matches!(action, Click::SwitchModel | Click::Mode) {
+        if matches!(action, Click::SwitchModel) {
             side_w + 1
         } else {
             label.chars().count() as u16 + 3
@@ -3211,9 +3004,9 @@ fn draw_plain(frame: &mut Frame, state: &Screen) -> Vec<Hit> {
         x = x.saturating_sub(1);
     }
     for (label, action, enabled) in tools.iter().rev() {
-        if matches!(action, Click::SwitchModel | Click::Mode) {
-            // The model in use, and chat or transcribe, as buttons like the ones beside
-            // them; a click moves to the next one and the bar says its name.
+        if matches!(action, Click::SwitchModel) {
+            // The model in use, as a button like the ones beside it; a click moves to the
+            // next one and the bar says its name.
             if x < logo_end + side_w {
                 break;
             }
@@ -3222,11 +3015,7 @@ fn draw_plain(frame: &mut Frame, state: &Screen) -> Vec<Hit> {
                 frame,
                 &mut hits,
                 Rect::new(x, area.y, side_w, 3),
-                if *action == Click::Mode {
-                    mode_icon(state.chat)
-                } else {
-                    model_icon(label)
-                },
+                model_icon(label),
                 THEME_ACCENT,
                 *action,
                 *enabled,
@@ -3291,11 +3080,7 @@ fn draw_plain(frame: &mut Frame, state: &Screen) -> Vec<Hit> {
     let status = if active {
         "● Recording"
     } else if state.busy {
-        if state.chat {
-            "◌ Thinking"
-        } else {
-            "◌ Transcribing"
-        }
+        "◌ Transcribing"
     } else {
         ""
     };
@@ -3382,21 +3167,6 @@ fn draw_plain(frame: &mut Frame, state: &Screen) -> Vec<Hit> {
         playground::draw_share(
             frame,
             card,
-            Rect::new(
-                area.x,
-                top,
-                area.width,
-                screen.height.saturating_sub(top + 1),
-            ),
-            &mut hits,
-        );
-        return hits;
-    }
-    if state.chat_card {
-        let top = area.y + 4;
-        playground::draw_chat_card(
-            frame,
-            state.chat_size.unwrap_or(0),
             Rect::new(
                 area.x,
                 top,
@@ -4451,61 +4221,20 @@ mod tests {
     /// refresh, in every look: three rows from the bar's top, the same plate or outline
     /// above and below the text, and clickable over all of it. On a narrow pane the model's
     /// chip stays, with close and refresh.
-    /// Chat and Transcribe each keep their own messages and draft, and the Chat button is
-    /// there only where the service has a chat model set up.
+    /// Refresh from a version that had Chat, while Chat was showing: the transcriptions
+    /// and their draft come back, the chat's messages do not.
     #[test]
-    fn chat_and_transcribe_keep_their_own_messages() {
-        let mut state = Screen::default();
-        assert!(!chat_offered(&state));
-        state.status = Some(json!({"components": {"schmooze": {"status": "placeholder"}}}));
-        assert!(!chat_offered(&state));
-        state.status =
-            Some(json!({"components": {"schmooze": {"status": "configured-not-probed"}}}));
-        assert!(chat_offered(&state));
-        state.plain_log.push((false, "written down".into()));
-        state.input = "a draft".into();
-        switch_mode(&mut state);
-        assert!(state.chat && state.plain_log.is_empty() && state.input.is_empty());
-        state.plain_log.push((true, "a question".into()));
-        // Refresh carries both sides and the side that was showing.
-        let kept = Resume::capture(&state);
-        let mut again = Screen::default();
-        serde_json::from_slice::<Resume>(&serde_json::to_vec(&kept).unwrap())
+    fn a_workspace_left_on_chat_opens_on_the_transcriptions() {
+        let old = json!({
+            "input": "a question", "plain_log": [[true, "a question"]],
+            "chat": true, "other_log": [[false, "written down"]], "other_input": "a draft"
+        });
+        let mut restored = Screen::default();
+        serde_json::from_value::<Resume>(old)
             .unwrap()
-            .apply(&mut again);
-        assert!(again.chat);
-        assert_eq!(again.plain_log, vec![(true, "a question".to_owned())]);
-        switch_mode(&mut again);
-        assert!(!again.chat);
-        assert_eq!(again.plain_log, vec![(false, "written down".to_owned())]);
-        assert_eq!(again.input, "a draft");
-    }
-    #[test]
-    fn chat_is_offered_for_download_and_asks_first() {
-        let mut state = Screen::default();
-        // A fresh install: the service says chat runs here but is not downloaded.
-        state.status = Some(json!({"components": {"schmooze": {"status": "not-installed"}}}));
-        assert!(chat_offered(&state) && chat_missing(&state));
-        let draw = |state: &Screen| {
-            let mut term =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-            let mut hits = vec![];
-            term.draw(|f| hits = draw_plain(f, state)).unwrap();
-            (rendered_text(&term), hits)
-        };
-        // The chat button is in the top bar.
-        assert!(draw(&state).1.iter().any(|h| h.action == Click::Mode));
-        state.chat_size = Some(6_398_000_000);
-        state.chat_card = true;
-        let (text, hits) = draw(&state);
-        assert!(text.contains("Download chat?"), "{text}");
-        assert!(text.contains("about 6.4 GB"), "{text}");
-        assert!(hits.iter().any(|h| h.action == Click::GetChat));
-        assert!(hits.iter().any(|h| h.action == Click::ModelNotNow));
-        // Once downloaded, the same button switches to chat.
-        state.chat_card = false;
-        state.status = Some(json!({"components": {"schmooze": {"status": "local"}}}));
-        assert!(chat_offered(&state) && !chat_missing(&state));
+            .apply(&mut restored);
+        assert_eq!(restored.plain_log, vec![(false, "written down".to_owned())]);
+        assert_eq!(restored.input, "a draft");
     }
     #[test]
     fn a_model_is_downloaded_only_after_saying_yes() {
@@ -4558,8 +4287,8 @@ mod tests {
         );
         assert!(text.contains("50%"), "{text}");
         assert_eq!(
-            progress_bar("chat", 1, 4),
-            "Downloading chat ▕████░░░░░░░░░░░░▏ 25%"
+            progress_bar("the font", 1, 4),
+            "Downloading the font ▕████░░░░░░░░░░░░▏ 25%"
         );
     }
     #[test]
@@ -4594,7 +4323,6 @@ mod tests {
             Click::Compute,
             Click::Play(PlayClick::Toggle),
             Click::SwitchModel,
-            Click::Mode,
         ];
         for (look, nerd) in [(false, false), (false, true), (true, false)] {
             PHONE_LOOK.with(|o| o.set(look));
@@ -4603,7 +4331,6 @@ mod tests {
                 let mut state = Screen::default();
                 state.status = Some(json!({
                     "compute": {"mode": "gpu", "gpu_available": true},
-                    "components": {"schmooze": {"status": "configured-not-probed"}},
                 }));
                 state.model_switch = Some("2026.11.11".into());
                 if crowded {

@@ -6,7 +6,6 @@ mod contribute;
 mod permissions;
 mod pill;
 mod ptt;
-mod talk;
 mod update;
 
 use serde::Serialize;
@@ -445,7 +444,6 @@ fn set_compute(mode: String, core: Shared) -> Out<()> {
     }
     asr::remember(compute).map_err(fail)?;
     core.drop_engine();
-    talk::forget();
     Ok(())
 }
 
@@ -903,7 +901,6 @@ pub fn run() {
             }
             // Shared transcriptions that have waited an hour go now.
             contribute::nudge(false);
-            talk::start();
             pill::create(app.handle())?;
             Ok(())
         })
@@ -961,11 +958,6 @@ pub fn run() {
             contribute::take_delete,
             contribute::take_clip,
             contribute::send_takes,
-            talk::chat_state,
-            talk::chat_size,
-            talk::chat_download,
-            talk::chat_send,
-            talk::chat_hear,
             update::update_check,
             update::update_install,
         ])
@@ -981,7 +973,6 @@ pub fn run() {
             // Quitting: shared transcriptions still waiting go now (as the terminal app does).
             if let tauri::RunEvent::Exit = event {
                 contribute::flush();
-                talk::stop();
                 // macOS: AppKit's quit calls exit(), whose C++ static destructors include
                 // ggml-metal's, which aborts when a model is still loaded on the GPU
                 // (GGML_ASSERT rsets count == 0) and shows the "quit unexpectedly" box. A

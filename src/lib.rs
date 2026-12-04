@@ -1,10 +1,8 @@
 pub mod art;
 pub mod asr;
 pub mod audio;
-pub mod chat;
 pub mod config;
 pub mod dictate;
-pub mod eval;
 pub mod font;
 pub mod freebench;
 pub mod knowledge;

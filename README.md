@@ -119,17 +119,6 @@ apps. Say yes to both.
 
 ![Settings: push-to-talk, models, history](assets/readme/desktop-settings-dark.png)
 
-### Talk to it (Chat)
-
-Click **Chat** at the top. The first time, it asks whether to download chat (about 6.4 GB,
-once). Then talk or type, in Yiddish or English, and it answers in Yiddish. It runs on your
-computer like everything else: a thinking model (Gemma, by Google) works out the answer, and
-a translator trained on heimish Yiddish writes it the way people actually write. With a
-graphics card an answer takes a few seconds; on the processor alone it can take a minute.
-It's new and it makes mistakes, so don't take its word on halacha.
-
-![Chat: ask in English or Yiddish, it answers in Yiddish](assets/readme/desktop-chat-dark.png)
-
 ## Help it get better
 
 Click **Contribute**. Say a few things in your own words (it suggests ideas if you're stuck),

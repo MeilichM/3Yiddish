@@ -1,11 +1,7 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
-use std::{
-    io::{self, Write},
-    path::PathBuf,
-    time::Duration,
-};
+use std::{io::Write, path::PathBuf, time::Duration};
 use three_yiddish::{
     config::Config,
     service::{App, router},
@@ -37,8 +33,6 @@ enum ModelAction {
     Status,
     /// Switch back to the previous model.
     Rollback,
-    /// Download chat (its thinking model, translator and their programs) to use it here.
-    Chat,
 }
 #[derive(Subcommand)]
 enum Command {
@@ -52,27 +46,9 @@ enum Command {
     },
     /// Check service configuration status without loading models or making inference calls.
     Doctor,
-    /// Chat once, or enter an interactive conversation when text is omitted.
-    #[command(hide = true)]
-    Chat {
-        text: Option<String>,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Translate yi-en or en-yi.
-    #[command(hide = true)]
-    Translate {
-        #[arg(value_parser=["yi-en","en-yi"])]
-        direction: String,
-        text: String,
-    },
-    /// Transcribe an audio file; --reply runs the full language bridge.
+    /// Transcribe an audio file.
     Transcribe {
         file: PathBuf,
-        #[arg(long)]
-        reply: bool,
         #[arg(long)]
         model: Option<String>,
     },
@@ -122,21 +98,6 @@ enum Command {
         #[arg(value_parser = ["on", "off", "status", "now"], default_value = "status")]
         action: String,
     },
-    /// Search the local cultural notes.
-    #[command(hide = true)]
-    Knowledge { query: String },
-    /// Run the fixed Schmooze conversation suite against the local model worker.
-    #[command(hide = true)]
-    Eval {
-        #[arg(long, default_value = "docs/evaluation/schmooze-suite.toml")]
-        suite: PathBuf,
-        /// LoRA scales to compare, e.g. --scales 0,0.5,1
-        #[arg(long, value_delimiter = ',', default_value = "1")]
-        scales: Vec<f32>,
-        /// Report path; defaults to docs/evaluation/schmooze-eval-<unix>.json
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-    },
     /// Synthesize Yiddish speech to a WAV file using the local Speak model.
     #[command(hide = true)]
     Speak {
@@ -160,32 +121,6 @@ async fn response(response: reqwest::Response) -> Result<Value> {
 }
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Chat's helpers hold a model in memory: they end with the app even when it is ended from
-    // outside (its terminal closed, a kill), not only when it quits.
-    #[cfg(unix)]
-    tokio::spawn(async {
-        use tokio::signal::unix::{SignalKind, signal};
-        let (Ok(mut term), Ok(mut hup)) = (
-            signal(SignalKind::terminate()),
-            signal(SignalKind::hangup()),
-        ) else {
-            return;
-        };
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = hup.recv() => {}
-        }
-        three_yiddish::chat::stop();
-        std::process::exit(143);
-    });
-    #[cfg(windows)]
-    tokio::spawn(async {
-        if let Ok(mut close) = tokio::signal::windows::ctrl_close()
-            && close.recv().await.is_some()
-        {
-            three_yiddish::chat::stop();
-        }
-    });
     // A bare `3yiddish` opens the app.
     let mut args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if args.len() == 1 {
@@ -434,25 +369,10 @@ async fn main() -> Result<()> {
             ModelAction::Rollback => {
                 println!("Now using {}", three_yiddish::model::rollback(&models)?);
             }
-            ModelAction::Chat => {
-                let mut last = 101;
-                tokio::task::spawn_blocking(move || {
-                    three_yiddish::chat::pull(&mut |done, total| {
-                        let pct = done * 100 / total.max(1);
-                        if pct != last {
-                            last = pct;
-                            eprint!("\rChat: {pct}%   ");
-                        }
-                    })
-                })
-                .await??;
-                eprintln!();
-                println!("Chat is downloaded; open the app and click the chat button.");
-            }
         }
         return Ok(());
     }
-    if let (Command::Transcribe { reply: false, .. }, Some(file)) = (&cli.command, &file_arg)
+    if let (Command::Transcribe { .. }, Some(file)) = (&cli.command, &file_arg)
         && let Some((_, model, vad)) = three_yiddish::model::current(&models)
     {
         let bytes = std::fs::read(file).context("Cannot read audio file")?;
@@ -466,34 +386,6 @@ async fn main() -> Result<()> {
         })
         .await??;
         println!("{text}");
-        return Ok(());
-    }
-    if let Command::Eval {
-        suite,
-        scales,
-        output,
-    } = &cli.command
-    {
-        let cases = three_yiddish::eval::load(suite)?;
-        let report = three_yiddish::eval::run(Config::load(&cli.config)?, &cases, scales, |line| {
-            println!("{line}")
-        })
-        .await?;
-        let output = output.clone().unwrap_or_else(|| {
-            format!(
-                "docs/evaluation/schmooze-eval-{}.json",
-                report["created_unix"]
-            )
-            .into()
-        });
-        std::fs::write(&output, serde_json::to_string_pretty(&report)? + "\n")?;
-        for run in report["runs"].as_array().into_iter().flatten() {
-            println!(
-                "scale {}: {}/{} checked passed, {} for review {}",
-                run["lora_scale"], run["passed"], run["checked"], run["review"], run["by_kind"]
-            );
-        }
-        println!("Report: {}", output.display());
         return Ok(());
     }
     if matches!(cli.command, Command::Serve) {
@@ -529,7 +421,6 @@ async fn main() -> Result<()> {
     let base = cli.server.trim_end_matches('/');
     match cli.command {
         Command::Serve
-        | Command::Eval { .. }
         | Command::Model { .. }
         | Command::Update
         | Command::Font
@@ -569,32 +460,6 @@ async fn main() -> Result<()> {
                 )?
             );
         }
-        Command::Knowledge { query } => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(
-                    &response(
-                        client
-                            .get(format!("{base}/v1/knowledge/search"))
-                            .query(&[("q", query)])
-                            .send()
-                            .await?
-                    )
-                    .await?
-                )?
-            );
-        }
-        Command::Translate { direction, text } => {
-            let result = response(
-                client
-                    .post(format!("{base}/v1/translate"))
-                    .json(&json!({"direction":direction,"text":text}))
-                    .send()
-                    .await?,
-            )
-            .await?;
-            println!("{}", result["text"].as_str().unwrap_or_default());
-        }
         Command::Speak { text, output } => {
             let mut result = client
                 .post(format!("{base}/v1/audio/speech"))
@@ -623,7 +488,7 @@ async fn main() -> Result<()> {
             file.write_all(&audio)?;
             println!("{}", output.display());
         }
-        Command::Transcribe { file, reply, model } => {
+        Command::Transcribe { file, model } => {
             let file = file_arg.unwrap_or(file);
             let metadata = tokio::fs::metadata(&file)
                 .await
@@ -637,96 +502,15 @@ async fn main() -> Result<()> {
             if let Some(model) = model {
                 form = form.text("model", model);
             }
-            let endpoint = if reply {
-                "/v1/audio/chat"
-            } else {
-                "/v1/audio/transcriptions"
-            };
             let result = response(
                 client
-                    .post(format!("{base}{endpoint}"))
+                    .post(format!("{base}/v1/audio/transcriptions"))
                     .multipart(form)
                     .send()
                     .await?,
             )
             .await?;
-            println!(
-                "{}",
-                if reply {
-                    result.pointer("/choices/0/message/content")
-                } else {
-                    result.get("text")
-                }
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-            );
-        }
-        Command::Chat {
-            text,
-            model,
-            json: show_json,
-        } => {
-            let interactive = text.is_none();
-            let mut next = text;
-            let mut messages = Vec::new();
-            loop {
-                let text = if let Some(text) = next.take() {
-                    text
-                } else {
-                    print!("you> ");
-                    io::stdout().flush()?;
-                    let mut line = String::new();
-                    if io::stdin().read_line(&mut line)? == 0 {
-                        break;
-                    }
-                    let line = line.trim();
-                    if matches!(line, "/quit" | "/exit") {
-                        break;
-                    }
-                    if line == "/clear" {
-                        messages.clear();
-                        continue;
-                    }
-                    if line.is_empty() {
-                        continue;
-                    }
-                    line.to_owned()
-                };
-                let mut attempt = messages.clone();
-                attempt.push(json!({"role":"user","content":text}));
-                let result = response(
-                    client
-                        .post(format!("{base}/v1/chat/completions"))
-                        .json(&json!({"model":model,"messages":attempt}))
-                        .send()
-                        .await?,
-                )
-                .await;
-                match result {
-                    Ok(value) => {
-                        let answer = value
-                            .pointer("/choices/0/message/content")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        if show_json {
-                            println!("{}", serde_json::to_string_pretty(&value)?);
-                        } else {
-                            println!("{answer}");
-                        }
-                        messages = attempt;
-                        messages.push(json!({"role":"assistant","content":answer}));
-                    }
-                    Err(error) => {
-                        if !interactive {
-                            return Err(error);
-                        }
-                        eprintln!("{error}");
-                    }
-                }
-                if !interactive {
-                    break;
-                }
-            }
+            println!("{}", result["text"].as_str().unwrap_or_default());
         }
     }
     Ok(())
@@ -741,8 +525,6 @@ fn online(error: anyhow::Error) -> anyhow::Error {
 /// foreground (and says where it listens); the TUI starts it in the background when nothing
 /// is listening yet.
 async fn serve(config: Config, announce: bool) -> Result<()> {
-    // Chat helpers a crashed run left behind go first, before anything else can fail.
-    tokio::task::spawn_blocking(three_yiddish::chat::stop_stale).await?;
     let listen = config.listen;
     let app = App::new(config)?;
     // A phone link left on Tailscale by a run that ended badly is taken down first.
@@ -754,16 +536,6 @@ async fn serve(config: Config, announce: bool) -> Result<()> {
         eprintln!("3Yiddish listening on {listen}; request content and credentials are not logged");
     }
     let phone = app.phone_hub();
-    // Chat's helpers stop after ten quiet minutes, so an idle app holds no model in memory.
-    tokio::spawn(async {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            let _ = tokio::task::spawn_blocking(|| {
-                three_yiddish::chat::rest_if_idle(std::time::Duration::from_secs(600))
-            })
-            .await;
-        }
-    });
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -771,6 +543,5 @@ async fn serve(config: Config, announce: bool) -> Result<()> {
         .await?;
     // A paired phone's page goes off Tailscale with the service; its link is kept.
     phone.shutdown().await;
-    three_yiddish::chat::stop();
     Ok(())
 }

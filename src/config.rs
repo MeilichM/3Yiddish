@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use std::{collections::BTreeMap, net::SocketAddr, path::Path};
+use serde::de::IgnoredAny;
+use std::{net::SocketAddr, path::Path};
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,36 +61,34 @@ pub struct Config {
     pub phone: Option<PhoneConfig>,
     pub listen: SocketAddr,
     pub api_token_env: Option<String>,
-    pub knowledge_path: String,
-    pub schmooze: Endpoint,
-    pub translation: Option<Endpoint>,
-    pub reasoners: BTreeMap<String, Endpoint>,
-    pub default_reasoner: String,
-    /// Aliases that answer directly in Yiddish with the trained local model.
-    #[serde(default)]
-    pub native_reasoners: Vec<String>,
     pub transcribe: Option<Endpoint>,
     pub speak: Option<Endpoint>,
     #[serde(default = "timeout")]
     pub timeout_seconds: u64,
+    // Chat's settings, from before it was removed: still accepted, and ignored, so an
+    // existing config keeps loading.
+    #[serde(default, rename = "knowledge_path")]
+    _knowledge_path: IgnoredAny,
+    #[serde(default, rename = "schmooze")]
+    _schmooze: IgnoredAny,
+    #[serde(default, rename = "translation")]
+    _translation: IgnoredAny,
+    #[serde(default, rename = "reasoners")]
+    _reasoners: IgnoredAny,
+    #[serde(default, rename = "default_reasoner")]
+    _default_reasoner: IgnoredAny,
+    #[serde(default, rename = "native_reasoners")]
+    _native_reasoners: IgnoredAny,
 }
-/// Long enough for chat on a computer without a graphics card, where one answer can take
-/// minutes (the app itself waits ten).
+/// Long enough for a long recording on a computer without a graphics card (the app itself
+/// waits ten minutes).
 fn timeout() -> u64 {
     600
 }
-/// Transcribe-only defaults for a fresh install: no config file needed. Chat and Speak stay
-/// placeholders (disabled) until a config file wires real local endpoints.
+/// Transcribe-only defaults for a fresh install: no config file needed. Speak stays off until
+/// a config file wires a real local endpoint.
 const BUILTIN: &str = r#"
 listen = "127.0.0.1:8793"
-knowledge_path = ""
-default_reasoner = "local"
-[schmooze]
-url = "http://127.0.0.1:11434/v1/chat/completions"
-model = "SCHMOOZE_MODEL_PLACEHOLDER"
-[reasoners.local]
-url = "http://127.0.0.1:11434/v1/chat/completions"
-model = "LOCAL_REASONER_PLACEHOLDER"
 "#;
 impl Config {
     /// The config file when it exists, else the built-in Transcribe-only defaults.
@@ -101,42 +100,11 @@ impl Config {
         }
     }
     pub fn load(path: &Path) -> Result<Self> {
-        let mut value: Self = toml::from_str(
+        let value: Self = toml::from_str(
             &std::fs::read_to_string(path)
                 .context("Cannot read config; copy config.example.toml to config.toml")?,
         )?;
-        if Path::new(&value.knowledge_path).is_relative() {
-            value.knowledge_path = path
-                .parent()
-                .unwrap_or(Path::new("."))
-                .join(&value.knowledge_path)
-                .to_string_lossy()
-                .into_owned();
-        }
-        value.schmooze.validate()?;
-        if value.schmooze.model.is_empty() {
-            bail!("Translator model is required");
-        }
-        for endpoint in value.reasoners.values() {
-            endpoint.validate()?;
-            if endpoint.model.is_empty() {
-                bail!("Reasoner model is required");
-            }
-        }
-        if !value.reasoners.contains_key(&value.default_reasoner) {
-            bail!("Unknown default_reasoner");
-        }
-        if value
-            .native_reasoners
-            .iter()
-            .any(|alias| !value.reasoners.contains_key(alias))
-        {
-            bail!("Unknown native_reasoners alias");
-        }
-        for endpoint in [&value.transcribe, &value.speak, &value.translation]
-            .into_iter()
-            .flatten()
-        {
+        for endpoint in [&value.transcribe, &value.speak].into_iter().flatten() {
             endpoint.validate()?;
         }
         if !(1..=600).contains(&value.timeout_seconds) {
@@ -178,7 +146,8 @@ pub struct PhoneConfig {
 mod tests {
     use super::*;
 
-    /// A config written for an older version (a phone listener with certificates) loads.
+    /// A config written for an older version (chat's settings, a phone listener with
+    /// certificates) loads.
     #[test]
     fn an_older_phone_table_is_accepted_and_ignored() {
         let folder = std::env::temp_dir().join(format!("3y-config-{}", uuid::Uuid::new_v4()));
@@ -196,6 +165,8 @@ model = "SCHMOOZE_MODEL_PLACEHOLDER"
 [reasoners.local]
 url = "http://127.0.0.1:11434/v1/chat/completions"
 model = "LOCAL_REASONER_PLACEHOLDER"
+[translation]
+url = "http://127.0.0.1:8090/translate"
 [phone]
 listen = "10.168.168.99:8796"
 public_url = "https://10.168.168.99:8796"

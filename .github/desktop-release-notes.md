@@ -17,14 +17,17 @@ The [README](https://github.com/MeilichM/3Yiddish#get-it) shows how to get past 
 
 **What's in it:** transcribe by talking (click the mic or hold Space) or by dropping in a
 recording; two speech models to switch between; push-to-talk that types Yiddish into any
-program (F9 by default); Chat that answers in Yiddish; Contribute; light and dark mode.
+program (F9 by default); Contribute; light and dark mode.
 
-**New in 0.6.3:**
+**New in 0.6.4:** Chat is gone. The app is about transcribing Yiddish, and nothing else is
+downloaded or running in the background for it. If you downloaded chat before, its files (about
+6.4 GB) can be deleted: the `state\chat` folder in the app's data folder.
+
+**0.6.3:**
 - **Battery fix.** A recording left running (or a push-to-talk key that never let go) now stops
   by itself after 2 minutes, so the microphone no longer stays on and the computer can sleep.
-- **Update button.** From this version on, the app shows an **Update** button when a newer
-  version is out; one click downloads it, installs it and reopens the app. (This one time,
-  download 0.6.3 by hand.)
+- **Update button.** The app shows an **Update** button when a newer version is out; one click
+  downloads it, installs it and reopens the app.
 
 **0.6.2 (Linux):** the AppImage and the .deb open instead of crashing at start, and push-to-talk
 works on Wayland desktops (KDE, GNOME 48+, Hyprland). Hyprland needs one line in its config: see

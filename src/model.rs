@@ -54,12 +54,6 @@ pub struct File {
     pub name: String,
     pub size: u64,
     pub sha256: String,
-    /// Where to download it, when it is not beside the list (chat's files).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    /// The build of the app it is for (chat's programs); absent: every build.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub platform: Option<String>,
 }
 
 fn index_url() -> String {
@@ -706,7 +700,6 @@ mod tests {
                     name: "m.bin".into(),
                     size: 1,
                     sha256: String::new(),
-                    ..Default::default()
                 }],
                 min_app_version: None,
                 scores: serde_json::Value::Null,
@@ -758,7 +751,6 @@ mod tests {
                 name: format!("{version}.bin"),
                 size: version.len() as u64,
                 sha256: sum.iter().map(|b| format!("{b:02x}")).collect(),
-                ..Default::default()
             }],
             min_app_version: None,
             scores: serde_json::Value::Null,
