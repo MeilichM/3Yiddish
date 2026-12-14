@@ -585,6 +585,10 @@ mod tests {
             json!(["איינס", "צוויי", "דריי"])
         );
         assert_eq!(json(&body)["items"][0]["status"], "pending");
+        let before = json(&body)["items"][0]["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let review = json!({"marks": [{"start": 1, "end": 2, "right": "פיר", "reason": "wrong", "note": ""}], "typed": null, "toss": false});
         let (status, _, body) = call(
             &page,
@@ -597,6 +601,22 @@ mod tests {
         assert_eq!(json(&body)["final"], "איינס פיר דריי");
         assert_eq!(json(&body)["status"], "fixed");
         assert_eq!(json(&body)["held_out"], true);
+        // A correction or deletion from a stale second screen cannot win.
+        for method in ["POST", "DELETE"] {
+            let stale = Request::builder()
+                .method(method)
+                .uri(api("takes/1"))
+                .header("content-type", "application/json")
+                .header("if-match", &before)
+                .body(axum::body::Body::from("{}"))
+                .unwrap();
+            let response = page.clone().oneshot(stale).await.unwrap();
+            assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+        }
+        assert_eq!(
+            app.phone.takes().load().unwrap()[0].final_text,
+            "איינס פיר דריי"
+        );
         let bad = json!({"marks": [{"start": 2, "end": 9, "right": "x", "reason": "wrong"}]});
         let (status, _, _) =
             call(&page, "POST", &api("takes/1"), bad.to_string().into_bytes()).await;

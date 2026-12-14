@@ -292,6 +292,13 @@ impl App {
     }
 
     pub async fn chat(&self, input: ChatRequest) -> Result<Value> {
+        self.chat_progress(input, None).await
+    }
+    pub(super) async fn chat_progress(
+        &self,
+        input: ChatRequest,
+        feed: Option<super::progress::Feed>,
+    ) -> Result<Value> {
         let started = Instant::now();
         if input.stream {
             return Err(Error::bad(
@@ -465,7 +472,9 @@ impl App {
         // All sentences in one request when the translator takes several (faster); otherwise
         // one at a time.
         let together = match translation {
-            Some(endpoint) if parts.len() > 1 => self.translate_together(endpoint, &parts).await,
+            Some(endpoint) if parts.len() > 1 && feed.is_none() => {
+                self.translate_together(endpoint, &parts).await
+            }
             _ => None,
         };
         match together {
@@ -482,6 +491,9 @@ impl App {
                         json!({"stage":"output_translation","model":translated.model,"usage":translated.usage}),
                     );
                     text.push(heimish_spelling(&translated.text));
+                    if let Some(tx) = &feed {
+                        super::progress::partial(tx, &text.join(" "));
+                    }
                 }
             }
         }

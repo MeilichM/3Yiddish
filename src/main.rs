@@ -1,3 +1,5 @@
+mod hosted;
+
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
@@ -68,8 +70,52 @@ enum ModelAction {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Authorize this device through JTech Forums.
+    Login,
+    /// Revoke and forget this device's hosted session.
+    Logout,
+    /// List devices signed in to your JTech account.
+    Devices {
+        /// Renew this CLI login without changing other devices.
+        #[arg(long, conflicts_with_all = ["revoke","logout_all"])]
+        renew: bool,
+        /// Sign out another device using its session ID.
+        #[arg(long, value_name = "SESSION_ID", conflicts_with = "logout_all")]
+        revoke: Option<String>,
+        /// Sign out every device, including this CLI.
+        #[arg(long)]
+        logout_all: bool,
+    },
+    /// Check or change one hosted privacy setting. Both default to off.
+    Privacy {
+        /// Allow technical diagnostics without recordings or transcripts.
+        #[arg(long, value_parser=["on","off"], conflicts_with="model_sharing")]
+        diagnostics: Option<String>,
+        /// Allow hosted recordings and transcripts to be used for training, except Private Notes.
+        #[arg(long, value_parser=["on","off"])]
+        model_sharing: Option<String>,
+        /// Turn off both hosted opt-ins and delete diagnostics and open shared clips.
+        #[arg(long, conflicts_with_all = ["diagnostics", "model_sharing"])]
+        delete_telemetry: bool,
+    },
+    /// Check an existing hosted job once and print JSON without resubmitting.
+    Job { id: String },
+    /// Show your hosted balance.
+    Credits {
+        /// Include recent changes, balances and the daily audio limit.
+        #[arg(long)]
+        history: bool,
+    },
+    /// Earn credits with a clip correction or a ZIP for review.
+    Contribute {
+        #[command(subcommand)]
+        action: hosted::Contribution,
+    },
     /// Run the HTTP service. Never starts or rents a model automatically.
     Serve {
+        /// Run an app-owned service on a private port for the lifetime of the stdin pipe.
+        #[arg(long,hide=true,conflicts_with_all=["listen","token_env"])]
+        managed: bool,
         /// Address to listen on (overrides `listen` in config.toml, e.g. 0.0.0.0:8793).
         #[arg(long)]
         listen: Option<std::net::SocketAddr>,
@@ -79,6 +125,12 @@ enum Command {
     },
     /// Open the app (the same as running `3yiddish` alone).
     Tui {
+        /// Use the local service instead of Hosted.
+        #[arg(long)]
+        local: bool,
+        /// Open a copy of a 3Yiddish session JSON without loading audio or attachments.
+        #[arg(long, value_name = "FILE")]
+        open_session: Option<PathBuf>,
         /// No longer used; accepted so a Refresh from an older version still starts.
         #[arg(long, hide = true)]
         watch: Vec<String>,
@@ -95,14 +147,24 @@ enum Command {
         json: bool,
     },
     /// Translate yi-en or en-yi.
-    #[command(hide = true)]
     Translate {
+        #[arg(long)]
+        hosted: bool,
         #[arg(value_parser=["yi-en","en-yi"])]
         direction: String,
         text: String,
     },
     /// Transcribe one or more audio files; --reply runs the full language bridge.
     Transcribe {
+        /// Use the paid JTech account instead of a local model.
+        #[arg(long, conflicts_with_all = ["reply","compute","model"])]
+        hosted: bool,
+        /// Return English from a hosted recording.
+        #[arg(long, requires = "hosted")]
+        speech_en: bool,
+        /// Exclude these recordings from hosted model sharing and transcript storage.
+        #[arg(long, requires = "hosted")]
+        private_note: bool,
         #[arg(required = true)]
         files: Vec<PathBuf>,
         #[arg(long)]
@@ -119,6 +181,14 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Convert transcript JSON or JSON Lines without submitting audio again.
+    Export {
+        input: PathBuf,
+        #[arg(long, default_value = "txt", value_parser = ["txt", "md", "srt", "vtt"])]
+        format: String,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
     /// Download the latest Transcribe model, show the installed one, or roll back.
     Model {
         #[command(subcommand)]
@@ -126,6 +196,9 @@ enum Command {
     },
     /// Push-to-talk: hold a key anywhere, speak, let go, and the Yiddish is typed where you are.
     Dictate {
+        /// Tie this instance to the desktop app's lifetime.
+        #[arg(long, hide = true, conflicts_with = "action")]
+        managed: bool,
         /// start | stop | toggle (for compositor key bindings on Wayland)
         action: Option<String>,
         /// Hold-to-talk key: F1-F12, CapsLock, ScrollLock, Pause, RightAlt, RightCtrl, Insert
@@ -133,9 +206,20 @@ enum Command {
         key: String,
     },
     /// Update 3Yiddish itself to the latest release.
-    Update,
-    /// Termux on a phone: get a font in which Yiddish letters are drawn properly.
-    Font,
+    Update {
+        /// Check for a complete native app package instead of replacing the standalone CLI.
+        #[arg(long)]
+        app: bool,
+        /// Save a verified app package to a new file for installation.
+        #[arg(long, requires = "app")]
+        output: Option<PathBuf>,
+    },
+    /// Install the Termux font or choose the desktop app's reading font.
+    Font {
+        /// Read or set the desktop app preference. Takes effect when the app opens.
+        #[arg(long, value_parser = ["status", "system", "cousine"])]
+        app: Option<String>,
+    },
     /// Score transcripts made elsewhere against a test set, with the same measure as `bench`:
     /// HEARD is a JSON object {audio file name: transcript}.
     #[command(hide = true)]
@@ -159,14 +243,18 @@ enum Command {
     /// `on` shows Pair phone in the app, `off` hides it, `status` says where things stand.
     #[command(hide = true)]
     Playground {
-        #[arg(value_parser = ["on", "off", "status"], default_value = "status")]
+        #[arg(value_parser = ["on", "off", "status", "enrollment", "accept-v2"], default_value = "status")]
         action: String,
     },
-    /// Sharing what you transcribe with 3Yiddish: `on`, `off` (also deletes what is
-    /// waiting), `status`, or `now` (send what is waiting).
+    /// Sharing what you transcribe with 3Yiddish: `on` (terminal only), `off` (also deletes what is
+    /// waiting), `status`, `now` (send what is waiting), or `include-app` (terminal and local app).
     Share {
-        #[arg(value_parser = ["on", "off", "status", "now"], default_value = "status")]
+        #[arg(value_parser = ["on", "off", "status", "now", "include-app"], default_value = "status")]
         action: String,
+        #[arg(long, hide = true)]
+        app_ready: bool,
+        #[arg(long, hide = true)]
+        app_input: bool,
     },
     /// Search the local cultural notes.
     #[command(hide = true)]
@@ -238,7 +326,49 @@ async fn main() -> Result<()> {
         args.push("tui".into());
     }
     let mut cli = Cli::parse_from(args);
-    if let Command::Dictate { action, key } = &cli.command {
+    // Read relative paths before entering the app home. A refresh has its own
+    // newer workspace and must not re-import an older copy of the original.
+    let imported = match &cli.command {
+        Command::Tui {
+            open_session: Some(path),
+            ..
+        } if std::env::var_os("THREE_YIDDISH_TUI_RESUME").is_none() => {
+            Some(three_yiddish_client::session::TerminalFile::read(path)?)
+        }
+        _ => None,
+    };
+    if hosted::dispatch(&cli.command).await? {
+        return Ok(());
+    }
+    if let Command::Export {
+        input,
+        format,
+        output,
+    } = &cli.command
+    {
+        use three_yiddish_client::export;
+        let rows = export::parse(&std::fs::read(input)?)?;
+        let data = export::render(
+            rows.iter().map(|v| export::Row {
+                mine: false,
+                text: v["text"].as_str().unwrap_or_default(),
+                source: Some(v),
+            }),
+            format,
+        )?;
+        if let Some(path) = output {
+            std::fs::write(path, data)?;
+        } else {
+            print!("{data}");
+        }
+        return Ok(());
+    }
+    if let Command::Dictate {
+        action,
+        key,
+        managed,
+    } = &cli.command
+    {
         if let Some(action) = action {
             if !matches!(action.as_str(), "start" | "stop" | "toggle") {
                 bail!("Use: 3yiddish dictate [start|stop|toggle]");
@@ -247,9 +377,30 @@ async fn main() -> Result<()> {
         }
         three_yiddish::paths::enter_home()?;
         // Runs on the main thread: macOS needs the keyboard listener there.
+        if *managed {
+            return three_yiddish::dictate::run_managed(key, &cli.server);
+        }
         return three_yiddish::dictate::run(key, &cli.server);
     }
-    if matches!(cli.command, Command::Font) {
+    if let Command::Font { app } = &cli.command {
+        if let Some(choice) = app {
+            anyhow::ensure!(
+                !three_yiddish::font::termux(),
+                "Choose Reading font inside the Android app"
+            );
+            let dirs = directories::ProjectDirs::from("org", "TripleU", "3Yiddish")
+                .context("No local app data directory")?;
+            let enabled = three_yiddish_client::font::cousine(
+                dirs.data_local_dir(),
+                match choice.as_str() {
+                    "system" => Some(false),
+                    "cousine" => Some(true),
+                    _ => None,
+                },
+            )?;
+            println!("{}", if enabled { "Cousine" } else { "System" });
+            return Ok(());
+        }
         if !three_yiddish::font::termux() {
             println!("This is for Termux on a phone; here the terminal's own font is used.");
             return Ok(());
@@ -261,7 +412,10 @@ async fn main() -> Result<()> {
         println!("  {}", three_yiddish::font::UNDO);
         return Ok(());
     }
-    if matches!(cli.command, Command::Update) {
+    if let Command::Update { app, output } = &cli.command {
+        if *app {
+            return three_yiddish::update::app(output.as_deref()).await;
+        }
         match tokio::task::spawn_blocking(three_yiddish::update::update)
             .await?
             .map_err(online)?
@@ -273,11 +427,29 @@ async fn main() -> Result<()> {
         }
         return Ok(());
     }
-    if let Command::Share { action } = &cli.command {
+    if let Command::Share {
+        action,
+        app_ready,
+        app_input,
+    } = &cli.command
+    {
         use three_yiddish::share;
         three_yiddish::paths::enter_home()?;
         let owner = three_yiddish::phone::owner();
+        if *app_ready {
+            if share::includes_app() && share::active() {
+                println!("ready");
+            }
+            return Ok(());
+        }
+        if *app_input {
+            return share::receive_app().await;
+        }
         match action.as_str() {
+            "include-app" => {
+                share::include_app()?;
+                println!("{}", share::WHAT);
+            }
             "on" if owner => {
                 bail!("This computer has the owner's playground switched on; it never shares.")
             }
@@ -304,6 +476,14 @@ async fn main() -> Result<()> {
                 (false, None) => "off (not asked yet)",
             }
         );
+        println!(
+            "Local app sharing: {}",
+            if share::on() && share::includes_app() {
+                "on"
+            } else {
+                "off"
+            }
+        );
         if !items.is_empty() {
             println!(
                 "Waiting to be sent: {} ({:.1} MB)",
@@ -319,6 +499,22 @@ async fn main() -> Result<()> {
     if let Command::Playground { action } = &cli.command {
         let home = three_yiddish::paths::enter_home()?;
         let marker = three_yiddish::paths::playground_marker();
+        // Local companion only. No browser or phone endpoint can change sharing.
+        if matches!(action.as_str(), "enrollment" | "accept-v2") {
+            use three_yiddish::{phone, share};
+            if action == "accept-v2" && !phone::playground() {
+                if phone::CONSENT != "2" {
+                    bail!("Update the app to read the latest contribution terms");
+                }
+                share::accept_contribute()?;
+            }
+            if phone::playground() {
+                println!("ready");
+            } else {
+                println!("required-{}", phone::CONSENT);
+            }
+            return Ok(());
+        }
         match action.as_str() {
             "on" => std::fs::write(&marker, "")?,
             "off" => {
@@ -353,21 +549,13 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     if let Command::Score { gold, heard } = &cli.command {
-        let items: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(gold)?)?;
-        let heard: std::collections::HashMap<String, String> =
-            serde_json::from_slice(&std::fs::read(heard)?)?;
-        let mut total = 0.0;
-        for item in &items {
-            let text = heard
-                .get(item["audio"].as_str().unwrap_or_default())
-                .map(String::as_str)
-                .unwrap_or_default();
-            let (_, cer) =
-                three_yiddish::tui::errors(item["gold"].as_str().unwrap_or_default(), text)?;
-            total += (1.0 - cer).max(0.0);
-        }
-        let mean = total / items.len().max(1) as f64;
-        println!("{}", (mean * 1000.0).round() / 10.0);
+        println!(
+            "{}",
+            three_yiddish_client::score::transcripts(
+                &std::fs::read(gold)?,
+                &std::fs::read(heard)?
+            )?
+        );
         return Ok(());
     }
     if let Command::Bench {
@@ -793,8 +981,36 @@ async fn main() -> Result<()> {
         println!("Report: {}", output.display());
         return Ok(());
     }
-    if let Command::Serve { listen, token_env } = cli.command {
+    if let Command::Serve {
+        listen,
+        token_env,
+        managed,
+    } = cli.command
+    {
         let mut config = Config::load_or_default(&cli.config)?;
+        if managed {
+            config.listen = "127.0.0.1:0".parse()?;
+            config.api_token_env = Some(three_yiddish_client::companion::SESSION_ENV.into());
+            let listener = tokio::net::TcpListener::bind(config.listen).await?;
+            let app = App::new(config)?;
+            let phone = app.phone_hub();
+            println!("3YIDDISH_READY {}", listener.local_addr()?.port());
+            io::stdout().flush()?;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let _ = io::stdin().read_exact(&mut [0u8; 1]);
+                let _ = tx.send(());
+            });
+            axum::serve(listener, router(app))
+                .with_graceful_shutdown(async {
+                    let _ = rx.await;
+                })
+                .await?;
+            phone.shutdown().await;
+            three_yiddish::chat::stop();
+            return Ok(());
+        }
         if let Some(addr) = listen {
             config.listen = addr;
         }
@@ -834,63 +1050,79 @@ async fn main() -> Result<()> {
         .build()?;
     let base = cli.server.trim_end_matches('/');
     match cli.command {
-        Command::Serve { .. }
+        Command::Login
+        | Command::Logout
+        | Command::Devices { .. }
+        | Command::Privacy { .. }
+        | Command::Job { .. }
+        | Command::Credits { .. }
+        | Command::Contribute { .. }
+        | Command::Serve { .. }
+        | Command::Export { .. }
         | Command::Eval { .. }
         | Command::Model { .. }
-        | Command::Update
-        | Command::Font
+        | Command::Update { .. }
+        | Command::Font { .. }
         | Command::Dictate { .. }
         | Command::Score { .. }
         | Command::Playground { .. }
         | Command::Share { .. }
         | Command::Bench { .. } => unreachable!(),
-        Command::Tui { .. } => {
-            // One binary: when no 3Yiddish service is running yet, run it inside this process.
-            if client
-                .get(format!("{base}/v1/status"))
-                .send()
-                .await
-                .is_err()
-            {
-                let config = Config::load_or_default(&cli.config)?;
-                tokio::spawn(async move {
-                    if let Err(error) = serve(config, false).await {
-                        eprintln!("3Yiddish service stopped: {error}");
-                    }
-                });
-                for _ in 0..50 {
-                    if client.get(format!("{base}/v1/status")).send().await.is_ok() {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        Command::Tui { local, .. } => {
+            // Hosted sessions never need to load a local model or start a listener.
+            let (start, wait) = tokio::sync::oneshot::channel();
+            let config_path = cli.config.clone();
+            let probe = client.clone();
+            let endpoint = base.to_owned();
+            let service = tokio::spawn(async move {
+                if wait.await.is_err() {
+                    return;
                 }
-            }
-            three_yiddish::tui::run(client, base.to_owned()).await?;
+                if endpoint == "http://127.0.0.1:8793"
+                    && probe
+                        .get(format!("{endpoint}/v1/status"))
+                        .send()
+                        .await
+                        .is_err()
+                {
+                    match Config::load_or_default(&config_path) {
+                        Ok(config) => {
+                            if let Err(e) = serve(config, false).await {
+                                eprintln!("Local service stopped: {e}")
+                            }
+                        }
+                        Err(e) => eprintln!("Local service configuration: {e}"),
+                    }
+                }
+            });
+            let result = three_yiddish::tui::run_interactive(
+                client,
+                base.to_owned(),
+                imported,
+                Some(start),
+                local,
+            )
+            .await;
+            service.abort();
+            result?;
         }
         Command::Doctor => {
+            let service = three_yiddish_client::LocalService::new(client, base);
             println!(
                 "{}",
-                serde_json::to_string_pretty(
-                    &response(client.get(format!("{base}/v1/status")).send().await?).await?
-                )?
+                serde_json::to_string_pretty(&service.status().await?)?
             );
         }
         Command::Knowledge { query } => {
+            let service = three_yiddish_client::LocalService::new(client, base);
             println!(
                 "{}",
-                serde_json::to_string_pretty(
-                    &response(
-                        client
-                            .get(format!("{base}/v1/knowledge/search"))
-                            .query(&[("q", query)])
-                            .send()
-                            .await?
-                    )
-                    .await?
-                )?
+                serde_json::to_string_pretty(&service.knowledge(&query).await?)?
             );
         }
-        Command::Translate { direction, text } => {
+        Command::Translate {
+            direction, text, ..
+        } => {
             let result = response(
                 client
                     .post(format!("{base}/v1/translate"))
@@ -902,25 +1134,8 @@ async fn main() -> Result<()> {
             println!("{}", result["text"].as_str().unwrap_or_default());
         }
         Command::Speak { text, output } => {
-            let mut result = client
-                .post(format!("{base}/v1/audio/speech"))
-                .json(&json!({"input":text,"voice":"default","response_format":"wav"}))
-                .send()
-                .await?;
-            if !result.status().is_success() {
-                response(result).await?;
-                unreachable!();
-            }
-            let mut audio = Vec::new();
-            while let Some(chunk) = result.chunk().await? {
-                if audio.len() + chunk.len() > 25 * 1024 * 1024 {
-                    bail!("Speak response exceeds 25 MiB");
-                }
-                audio.extend_from_slice(&chunk);
-            }
-            if audio.len() < 44 || &audio[..4] != b"RIFF" || &audio[8..12] != b"WAVE" {
-                bail!("Service returned invalid WAV audio");
-            }
+            let service = three_yiddish_client::LocalService::new(client, base);
+            let audio = service.speak(&text).await?;
             // Never overwrite an existing recording or output file.
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
@@ -936,47 +1151,36 @@ async fn main() -> Result<()> {
             json: as_json,
             ..
         } => {
-            let file = abs_files
-                .into_iter()
-                .next()
-                .or_else(|| files.into_iter().next())
-                .context("Missing audio file")?;
-            let metadata = tokio::fs::metadata(&file)
-                .await
-                .context("Cannot read audio file")?;
-            if metadata.len() > 25 * 1024 * 1024 {
-                bail!("Audio exceeds 25 MiB");
-            }
-            let part = reqwest::multipart::Part::bytes(tokio::fs::read(&file).await?)
-                .file_name("recording.wav");
-            let mut form = reqwest::multipart::Form::new().part("file", part);
-            if let Some(model) = model {
-                form = form.text("model", model);
-            }
-            let endpoint = if reply {
-                "/v1/audio/chat"
+            let files = if abs_files.is_empty() {
+                files
             } else {
-                "/v1/audio/transcriptions"
+                abs_files
             };
-            let result = response(
-                client
-                    .post(format!("{base}{endpoint}"))
-                    .multipart(form)
-                    .send()
-                    .await?,
-            )
-            .await?;
+            anyhow::ensure!(!files.is_empty(), "Missing audio file");
+            let service = three_yiddish_client::LocalService::new(client, base);
+            let mut rows = Vec::new();
+            for file in files {
+                let (name, data) = three_yiddish_client::file(&file, false)?;
+                let result = service.audio(&name, data, model.as_deref(), reply).await?;
+                rows.push(result);
+            }
             let rendered = if as_json {
-                serde_json::to_string_pretty(&result)?
-            } else {
-                if reply {
-                    result.pointer("/choices/0/message/content")
+                if rows.len() == 1 {
+                    serde_json::to_string_pretty(&rows[0])?
                 } else {
-                    result.get("text")
+                    serde_json::to_string_pretty(&rows)?
                 }
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
+            } else {
+                rows.iter()
+                    .map(|v| {
+                        if reply {
+                            three_yiddish_client::answer(v)
+                        } else {
+                            three_yiddish_client::field(v, "text")
+                        }
+                    })
+                    .collect::<Result<Vec<_>>>()?
+                    .join("\n")
             };
             if let Some(dest) = abs_output {
                 std::fs::write(&dest, format!("{rendered}\n"))?;
@@ -991,7 +1195,8 @@ async fn main() -> Result<()> {
         } => {
             let interactive = text.is_none();
             let mut next = text;
-            let mut messages = Vec::new();
+            let mut conversation = three_yiddish_client::Conversation::default();
+            let service = three_yiddish_client::LocalService::new(client, base);
             loop {
                 let text = if let Some(text) = next.take() {
                     text
@@ -1007,7 +1212,7 @@ async fn main() -> Result<()> {
                         break;
                     }
                     if line == "/clear" {
-                        messages.clear();
+                        conversation = Default::default();
                         continue;
                     }
                     if line.is_empty() {
@@ -1015,29 +1220,16 @@ async fn main() -> Result<()> {
                     }
                     line.to_owned()
                 };
-                let mut attempt = messages.clone();
-                attempt.push(json!({"role":"user","content":text}));
-                let result = response(
-                    client
-                        .post(format!("{base}/v1/chat/completions"))
-                        .json(&json!({"model":model,"messages":attempt}))
-                        .send()
-                        .await?,
-                )
-                .await;
-                match result {
+                match service
+                    .chat(&mut conversation, model.as_deref(), &text)
+                    .await
+                {
                     Ok(value) => {
-                        let answer = value
-                            .pointer("/choices/0/message/content")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
                         if show_json {
                             println!("{}", serde_json::to_string_pretty(&value)?);
                         } else {
-                            println!("{answer}");
+                            println!("{}", three_yiddish_client::answer(&value)?);
                         }
-                        messages = attempt;
-                        messages.push(json!({"role":"assistant","content":answer}));
                     }
                     Err(error) => {
                         if !interactive {

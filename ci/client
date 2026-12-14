@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Run only on trusted checkouts. No remote listener, upload or release steps.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export TMPDIR="${RUNNER_TEMP:-$HOME/.cache/tmp}"
+mkdir -p "$TMPDIR"
+export PATH="$HOME/.cargo/bin:$PATH" SLINT_STYLE=fluent-dark
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.98.0}"
+case "${1:-all}" in
+  desktop)
+    python3 apps/check_parity.py
+    extra=()
+    if [[ -f broker/native-test.mjs ]]; then extra=(--include-ignored); fi
+    cd apps
+    cargo build --locked --bin 3yiddish
+    cargo test --locked --lib -p three-yiddish-app -p three-yiddish-client -- "${extra[@]}"
+    ;;
+  android)
+    bash apps/android/build.sh arm64-v8a x86_64
+    python3 - <<'PY'
+from zipfile import ZipFile
+with ZipFile("apps/android/build/3Yiddish-debug.apk") as apk:
+    expected = {"classes.dex", "AndroidManifest.xml"}
+    for abi in ("arm64-v8a", "x86_64"):
+        for lib in ("libyiddish.so", "lib3yiddish_cli.so", "libc++_shared.so"):
+            expected.add(f"lib/{abi}/{lib}")
+    for name in sorted(expected):
+        if not apk.getinfo(name).file_size:
+            raise SystemExit(f"Empty APK entry: {name}")
+    bad = apk.testzip()
+    if bad:
+        raise SystemExit(f"Corrupt APK entry: {bad}")
+PY
+    ;;
+  audit)
+    result=0
+    for lock in Cargo.lock apps/Cargo.lock; do
+      echo "Checking $lock"
+      cargo audit --file "$lock" || result=1
+    done
+    exit "$result"
+    ;;
+  all)
+    result=0
+    for task in desktop android audit; do
+      echo "== $task =="
+      "$0" "$task" || { echo "FAILED: $task" >&2; result=1; }
+    done
+    exit "$result"
+    ;;
+  *) echo "Usage: ci/client [desktop|android|audit|all]" >&2; exit 2 ;;
+esac

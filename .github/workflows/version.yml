@@ -1,0 +1,27 @@
+name: Require version bump
+on:
+  workflow_call:
+    inputs:
+      scope:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cargo.toml
+            /apps/Cargo.toml
+            /workers/translation/Cargo.toml
+            /ci/version.py
+      - run: python3 ci/version.py "$SCOPE"
+        env:
+          SCOPE: ${{ inputs.scope }}

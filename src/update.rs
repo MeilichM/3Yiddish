@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-pub const REPO: &str = "TripleU613/3Yiddish";
+pub use three_yiddish_client::updates::REPO;
 
 /// This build's platform, matching the release asset names.
 pub fn target() -> &'static str {
@@ -80,6 +80,13 @@ pub fn newer(have: &str, want: &str) -> bool {
 /// Replace the running binary with the latest release. Returns the new version, or None
 /// when already up to date.
 pub fn update() -> Result<Option<String>> {
+    let current = std::env::current_exe()?;
+    if matches!(
+        current.file_name().and_then(|v| v.to_str()),
+        Some("3yiddish-cli" | "3yiddish-cli.exe" | "lib3yiddish_cli.so")
+    ) {
+        bail!("Update the complete app from Commands → App updates");
+    }
     let version = latest()?;
     if !newer(env!("CARGO_PKG_VERSION"), &version) {
         return Ok(None);
@@ -133,6 +140,35 @@ pub fn update() -> Result<Option<String>> {
     let _ = std::fs::remove_file(&tmp);
     result.context("Cannot replace the program file (is it installed somewhere read-only?)")?;
     Ok(Some(version))
+}
+
+/// The app and companion must come from one package. Publish only a verified download.
+pub async fn app(output: Option<&std::path::Path>) -> Result<()> {
+    use three_yiddish_client::updates;
+    let release = updates::check().await?;
+    println!("{}", release.message());
+    if let (updates::Check::Available(package), Some(path)) = (release, output) {
+        anyhow::ensure!(
+            path.extension() == std::path::Path::new(package.filename()).extension(),
+            "Choose the same extension as {}",
+            package.filename()
+        );
+        anyhow::ensure!(!path.try_exists()?, "Choose a new file");
+        let temp = path.with_file_name(format!(".3yiddish-{}.part", uuid::Uuid::new_v4()));
+        let mut out = std::fs::File::create_new(&temp)?;
+        let result = package.download(&mut out, |_| {}).await;
+        drop(out);
+        let result = result.and_then(|()| {
+            std::fs::hard_link(&temp, path).context("Could not save the verified package")
+        });
+        let _ = std::fs::remove_file(temp);
+        result?;
+        println!(
+            "Verified and saved {}. Open it to install the app.",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

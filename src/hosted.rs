@@ -1,0 +1,372 @@
+//! Terminal adapter for the same hosted client used by Slint.
+use super::Command;
+use anyhow::Result;
+use std::path::PathBuf;
+#[cfg(not(target_os = "android"))]
+use three_yiddish_client::{Hosted, field, file, ledger::format_credits};
+#[cfg(not(target_os = "android"))]
+use {
+    anyhow::Context,
+    std::{fs, io::Write},
+};
+
+#[derive(clap::Subcommand)]
+pub enum Contribution {
+    /// Save the next review clip. Prints its ID and suggested transcript.
+    Next { output: PathBuf },
+    /// Submit the text in a UTF-8 file for the given clip.
+    Correct {
+        clip_id: String,
+        transcript: PathBuf,
+    },
+    /// Send an archive for Usher's review.
+    Upload {
+        zip: PathBuf,
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+}
+
+#[cfg(target_os = "android")]
+pub async fn dispatch(cmd: &Command) -> Result<bool> {
+    if matches!(
+        cmd,
+        Command::Login
+            | Command::Logout
+            | Command::Devices { .. }
+            | Command::Privacy { .. }
+            | Command::Job { .. }
+            | Command::Credits { .. }
+            | Command::Contribute { .. }
+            | Command::Translate { hosted: true, .. }
+            | Command::Transcribe { hosted: true, .. }
+    ) {
+        anyhow::bail!("Use the Slint Android app for secure JTech login on Android");
+    }
+    Ok(false)
+}
+#[cfg(not(target_os = "android"))]
+pub async fn dispatch(cmd: &Command) -> Result<bool> {
+    use Command::*;
+    if !matches!(
+        cmd,
+        Login
+            | Logout
+            | Devices { .. }
+            | Privacy { .. }
+            | Job { .. }
+            | Credits { .. }
+            | Contribute { .. }
+            | Translate { hosted: true, .. }
+            | Transcribe { hosted: true, .. }
+    ) {
+        return Ok(false);
+    }
+
+    use three_yiddish_client::desktop;
+    if matches!(cmd, Login) {
+        desktop::login("cli").await?.finish().await?;
+        println!("Signed in with JTech Forums.");
+        return Ok(true);
+    }
+    let token =
+        desktop::token("cli")?.context("Hosted use requires 3yiddish login with JTech Forums")?;
+    let hosted = Hosted::new(token)?.with_home(&three_yiddish::paths::home()?);
+    match cmd {
+        Privacy {
+            diagnostics,
+            model_sharing,
+            delete_telemetry,
+        } => {
+            if *delete_telemetry {
+                hosted.delete_telemetry().await?;
+                println!("Both hosted opt-ins are off. The server confirmed the deletion request.");
+                return Ok(true);
+            }
+            use three_yiddish_client::privacy::Change;
+            let change = diagnostics
+                .as_ref()
+                .map(|s| Change::Diagnostics(s == "on"))
+                .or_else(|| {
+                    model_sharing
+                        .as_ref()
+                        .map(|s| Change::ModelSharing(s == "on"))
+                });
+            let saved = hosted.privacy(change).await?;
+            let label = |on| if on { "on" } else { "off" };
+            println!(
+                "Hosted diagnostics {}\nHosted model sharing {}",
+                label(saved.consent_diagnostics),
+                label(saved.consent_model_sharing)
+            );
+        }
+        Logout => {
+            let result = hosted.revoke().await;
+            desktop::forget("cli")?;
+            result.context("Local session removed. Remote revocation unconfirmed")?;
+        }
+        Devices { renew: true, .. } => {
+            hosted
+                .renew(|old, new| desktop::replace("cli", old, new))
+                .await?;
+            println!("CLI session renewed.");
+        }
+        Devices {
+            logout_all: true, ..
+        } => {
+            hosted.revoke_all().await?;
+            desktop::forget("cli")?;
+            println!("Signed out on all devices.");
+        }
+        Devices { revoke, .. } => {
+            let sessions = hosted.devices().await?;
+            if let Some(key) = revoke {
+                let device = sessions
+                    .iter()
+                    .find(|d| d.session_id == *key)
+                    .context("No matching active session")?;
+                hosted.revoke_device(device).await?;
+                println!("Signed out {}.", device.label());
+            } else {
+                for device in sessions {
+                    let current = if device.is_current {
+                        " (this device)"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "{}  {}{}  ·  Last used {}  ·  Signed in {}",
+                        device.session_id,
+                        device.label(),
+                        current,
+                        device.last_used(),
+                        device.created()
+                    );
+                }
+            }
+        }
+        Job { id } => println!("{}", hosted.job(id).await?),
+        Credits { history: true } => {
+            use three_yiddish_client::ledger::History;
+            let ledger = match hosted.ledger().await? {
+                History::Available(ledger) => ledger,
+                History::BalanceOnly(user, balance) => {
+                    println!("@{user} · {} credits", format_credits(balance));
+                    eprintln!("Credit history is unavailable on this server.");
+                    return Ok(true);
+                }
+            };
+            println!(
+                "@{} · {} credits · {} min/day",
+                ledger.jtech_username,
+                format_credits(ledger.balance_credits),
+                ledger.daily_audio_limit_min
+            );
+            if ledger.entries.is_empty() {
+                println!("No credit activity yet.");
+            }
+            for entry in ledger.entries {
+                println!(
+                    "{}  {}  {}  ·  {}",
+                    entry.date(),
+                    entry.change(),
+                    entry.label(),
+                    entry.balance_label()
+                );
+            }
+        }
+        Credits { history: false } => {
+            let (user, balance) = hosted.credits().await?;
+            println!("@{user} · {} credits", format_credits(balance));
+        }
+        Contribute { action } => match action {
+            Contribution::Next { output } => {
+                let clip = hosted.clip().await?;
+                fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(output)?
+                    .write_all(&clip.audio)?;
+                println!("{}\n{}", clip.id, clip.draft);
+            }
+            Contribution::Correct {
+                clip_id,
+                transcript,
+            } => println!(
+                "{}",
+                hosted
+                    .correct(clip_id, &fs::read_to_string(transcript)?)
+                    .await?
+            ),
+            Contribution::Upload { zip, note } => {
+                let archive = three_yiddish_client::Archive::open(zip)?;
+                use std::io::IsTerminal;
+                let interactive = std::io::stderr().is_terminal();
+                let status = hosted
+                    .upload(archive, note, move |stage| {
+                        if interactive {
+                            eprint!("\r{:<48}", stage.to_string());
+                        }
+                    })
+                    .await;
+                if interactive {
+                    eprintln!();
+                }
+                println!("{}", status?);
+            }
+        },
+        Translate {
+            direction, text, ..
+        } => println!(
+            "{}",
+            field(&hosted.translate(direction, text).await?, "text")?
+        ),
+        Transcribe {
+            files,
+            speech_en,
+            private_note,
+            output,
+            json,
+            ..
+        } => {
+            write_results(files, output.as_ref(), async |path| {
+                let (name, bytes) = file(path, false)?;
+                let v = hosted
+                    .transcribe(&name, bytes, *speech_en, *private_note)
+                    .await?;
+                Ok(if *json {
+                    v.to_string()
+                } else {
+                    field(&v, "text")?.to_owned()
+                })
+            })
+            .await?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(true)
+}
+
+#[cfg(not(target_os = "android"))]
+async fn write_results(
+    files: &[PathBuf],
+    output: Option<&PathBuf>,
+    transcribe: impl AsyncFn(&PathBuf) -> Result<String>,
+) -> Result<()> {
+    // Keep an existing destination intact until every paid result is safe.
+    let partial = output.filter(|_| files.len() > 1).map(|dest| {
+        let mut name = dest.as_os_str().to_owned();
+        name.push(".partial");
+        PathBuf::from(name)
+    });
+    if let Some(dest) = output
+        && partial.is_some()
+    {
+        match dest.symlink_metadata() {
+            Ok(meta) => {
+                anyhow::ensure!(meta.is_file(), "Choose a regular batch output file")
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let mut staged = partial
+        .as_ref()
+        .map(|path| {
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+            opts.open(path).with_context(|| {
+                format!(
+                    "Cannot start batch. Check {} for earlier results",
+                    path.display()
+                )
+            })
+        })
+        .transpose()?;
+    for (i, path) in files.iter().enumerate() {
+        let result = async {
+            let line = transcribe(path).await?;
+            if let Some(f) = &mut staged {
+                writeln!(f, "{line}")?;
+                f.flush()?;
+            } else if let Some(dest) = output {
+                fs::write(dest, format!("{line}\n"))?;
+            } else {
+                let mut out = std::io::stdout().lock();
+                writeln!(out, "{line}")?;
+                out.flush()?;
+            }
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        if let Err(err) = result {
+            drop(staged);
+            let saved = match &partial {
+                Some(p)
+                    if i == 0
+                        && p.metadata().is_ok_and(|m| m.len() == 0)
+                        && fs::remove_file(p).is_ok() =>
+                {
+                    String::new()
+                }
+                Some(p) => format!(" Check {} for results.", p.display()),
+                None => String::new(),
+            };
+            return Err(err.context(format!(
+                        "Stopped at file {} of {} ({}). {i} completed.{saved} Check credits before retrying.",
+                        i + 1, files.len(), path.display()
+                    )));
+        }
+    }
+    drop(staged);
+    if let (Some(from), Some(to)) = (partial, output) {
+        fs::rename(&from, to)
+            .with_context(|| format!("All results saved in {}", from.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[tokio::test]
+async fn interrupted_batch_keeps_completed_lines_and_protects_destination() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("3y-batch-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let dest = dir.join("result.jsonl");
+    let partial = dir.join("result.jsonl.partial");
+    let files = [PathBuf::from("a.wav"), PathBuf::from("b.wav")];
+    fs::write(&dest, "original")?;
+    let err = write_results(&files, Some(&dest), async |path| {
+        anyhow::ensure!(path == &files[0], "offline");
+        Ok("א".into())
+    })
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("2 of 2 (b.wav)"));
+    assert_eq!(fs::read_to_string(&dest)?, "original");
+    assert_eq!(fs::read_to_string(&partial)?, "א\n");
+    assert!(
+        write_results(&files, Some(&dest), async |_| panic!(
+            "duplicate submission"
+        ))
+        .await
+        .is_err()
+    );
+    fs::remove_file(&partial)?;
+    assert!(
+        write_results(&files, Some(&dest), async |_| anyhow::bail!("offline"))
+            .await
+            .is_err()
+    );
+    assert!(!partial.exists());
+    write_results(&files, Some(&dest), async |path| {
+        Ok(path.display().to_string())
+    })
+    .await?;
+    assert_eq!(fs::read_to_string(&dest)?, "a.wav\nb.wav\n");
+    assert!(!partial.exists());
+    fs::remove_file(dest)?;
+    fs::remove_dir(dir)?;
+    Ok(())
+}

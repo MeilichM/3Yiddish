@@ -1,10 +1,8 @@
 # Chat end to end on a fresh home: download it from a chat list, send one message through the
 # service, and check its helper programs stop with the service and are cleaned up after a hard
-# kill. Run by hand (or on a push to `translator-build`) before a chat list is published.
+# kill. Run by hand before a chat list is published.
 name: Chat smoke
 on:
-  push:
-    branches: [translator-build]
   workflow_dispatch:
     inputs:
       list:
@@ -13,7 +11,12 @@ on:
 permissions:
   contents: read
 jobs:
+  version:
+    uses: ./.github/workflows/version.yml
+    with:
+      scope: translator
   smoke:
+    needs: version
     strategy:
       fail-fast: false
       matrix:

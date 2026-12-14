@@ -1,9 +1,22 @@
 3Yiddish
-Copyright (c) 2026 TripleU613. Licensed under CC BY-NC-SA 4.0 (see LICENSE).
+Required Notice: Copyright (c) 2026 TripleU613.
+First-party software is licensed under PolyForm Noncommercial 1.0.0 (see LICENSE).
+Contact Usher before commercial use. Separately licensed components, models,
+datasets and third-party materials retain their own terms. The prior CC BY-NC-SA
+4.0 text is preserved in licenses/CC-BY-NC-SA-4.0.txt.
 
 The Transcribe models are fine-tunes of third-party models whose licenses
 require these notices to accompany them:
 
+- Frontier v3 (14.5B Speech-LLM): Acoustic encoder fine-tuned from Meta Omnilingual
+  ASR LLM 7B v2 (`facebook/omniASR-LLM-7B-v2`), Apache License 2.0, Copyright 2025
+  (c) Meta Platforms, Inc. and affiliates (see licenses/omnilingual-asr-Apache-2.0.txt),
+  combined with `Yiddish-NLP/MameLoshnLM` (8B Yiddish language model, CC BY-NC 4.0),
+  built on Llama 3.1 (Llama 3.1 Community License Agreement, Copyright (c) Meta
+  Platforms, Inc. All Rights Reserved).
+- Dataset v3 attributions: includes non-commercial spoken-Yiddish corpus materials
+  from Columbia University's Corpus of Spoken Yiddish in Europe (CSYE, CC BY-NC-SA
+  4.0 / USC Shoah Foundation non-commercial research use).
 - Frontier 7B: Meta Omnilingual ASR LLM 7B v2 (`facebook/omniASR-LLM-7B-v2`),
   Apache License 2.0, Copyright 2025 (c) Meta Platforms, Inc. and affiliates.
   See licenses/omnilingual-asr-Apache-2.0.txt.
@@ -36,3 +49,9 @@ Chat (downloaded only when asked for) uses:
 
 The app runs the Omnilingual-based model with ONNX Runtime, MIT License,
 Copyright (c) Microsoft Corporation. See licenses/onnxruntime-MIT.txt.
+
+Live Reader embeds the unmodified Liberation Sans Bold font.
+Digitized data copyright (c) 2010 Google Corporation.
+Copyright (c) 2012 Red Hat, Inc.
+The font is distributed under the SIL Open Font License, Version 1.1.
+See assets/reader/OFL.txt.

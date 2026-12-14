@@ -1,12 +1,12 @@
 use super::{Screen, Update, clean};
-use crossterm::event::KeyCode;
+
 #[cfg(not(target_os = "android"))]
 use std::path::Path;
 #[cfg(target_os = "android")]
 use std::{path::Path, time::Duration};
 use tokio::sync::mpsc;
 
-/// Pasted or dropped text: a path to an audio file is attached and sent; anything else is
+/// Pasted or dropped text: a file is staged for review; anything else is
 /// typed into the box.
 pub(super) fn attach_text(state: &mut Screen, text: &str) {
     let first = text
@@ -20,11 +20,12 @@ pub(super) fn attach_text(state: &mut Screen, text: &str) {
     if let Some(rest) = path.strip_prefix("file://") {
         path = percent_decode(rest);
     }
-    if Path::new(&path).is_file() {
-        state.input = path;
-        state.pending_key = Some(KeyCode::Enter);
+    if text.trim().lines().count() == 1 && Path::new(&path).is_file() {
+        super::review::stage(state, path.into());
     } else {
-        state.input.push_str(&clean(text).replace('\n', " "));
+        state
+            .editor
+            .insert(&mut state.input, &clean(text).replace('\t', "    "));
     }
 }
 

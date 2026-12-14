@@ -17,6 +17,22 @@ pub(super) fn rendered_text(terminal: &ratatui::Terminal<ratatui::backend::TestB
 }
 
 #[test]
+fn rounded_composer_keeps_the_first_letter_and_caret() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut state = Screen::default();
+    state.input = "First draft".into();
+    NERD_FOR_TEST.with(|n| n.set(Some(true)));
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    term.draw(|frame| {
+        draw_plain(frame, &state);
+    })
+    .unwrap();
+    NERD_FOR_TEST.with(|n| n.set(None));
+    let text = rendered_text(&term);
+    assert!(text.contains("First draft▏"), "{text}");
+}
+
+#[test]
 fn refresh_keeps_the_chat_in_a_private_handoff() {
     let mut state = Screen::default();
     state.input = "א גוטן".into();
@@ -268,7 +284,7 @@ fn the_refresh_button_offers_what_there_is_to_get() {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 24)).unwrap();
     let mut hits = vec![];
     term.draw(|f| hits = draw_plain(f, &state)).unwrap();
-    assert!(rendered_text(&term).contains("Click the arrow to get the model."));
+    assert!(rendered_text(&term).contains("Speech model needed  ↓"));
     assert!(hits.iter().any(|h| h.action == Click::UpdateModel));
     // While it downloads, and once a new version waits to be started, it is Refresh again.
     state.upgrading = true;
@@ -363,7 +379,8 @@ fn top_bar_chips_are_the_shape_of_the_buttons() {
                 };
                 assert_eq!(ends(hit.area), ends(close), "{at}: {action:?}");
             }
-            assert!(rendered_text(&term).contains("≡"), "{at}");
+            let model = if nerd { "\u{f1b3}" } else { "≡" };
+            assert!(rendered_text(&term).contains(model), "{at}");
         }
     }
     NERD_FOR_TEST.with(|n| n.set(None));
@@ -901,15 +918,15 @@ fn live_mode_button_and_honest_lag_warning_behave_correctly() {
         (rendered_text(&term), hits)
     };
 
-    // Desktop Transcribe mode exposes Click::Live across narrow and wide sizes; Chat hides it.
-    for (w, h) in [(40, 16), (80, 24), (160, 50)] {
+    // Both tabs expose Live across compact, narrow and wide desktop panes.
+    for (w, h) in [(24, 10), (40, 16), (80, 24), (160, 50)] {
         let mut state = Screen::default();
         let (_, hits) = draw(&state, w, h);
         assert!(hits.iter().any(|hit| hit.action == Click::Live), "{w}x{h}");
         state.chat = true;
         let (_, hits) = draw(&state, w, h);
         assert!(
-            !hits.iter().any(|hit| hit.action == Click::Live),
+            hits.iter().any(|hit| hit.action == Click::Live),
             "chat {w}x{h}"
         );
     }
@@ -923,25 +940,570 @@ fn live_mode_button_and_honest_lag_warning_behave_correctly() {
     assert!(!screen.contains("falling behind"), "{screen}");
     assert!(!screen.contains("too slow"), "{screen}");
 
-    // Live lagging behind real time (same full accuracy, delayed): shows lag banner.
+    // Live lagging behind real time (same full accuracy, delayed): shows header status.
     if let Some(live) = &mut state.live {
         live.pace = LivePace::Lagging;
     }
     for (w, h) in [(40, 16), (120, 30), (160, 50)] {
         let (screen, _) = draw(&state, w, h);
         assert!(
-            screen.contains("falling behind live"),
+            screen
+                .lines()
+                .take(5)
+                .any(|row| row.contains("Live · delayed")),
             "{w}x{h}: missing warning:\n{screen}"
         );
     }
 
-    // Live skipping backlog: warns user to switch to Space/mic so nothing gets missed.
+    // Live skipping backlog: warns of audio loss in the header.
     if let Some(live) = &mut state.live {
         live.pace = LivePace::Skipping;
     }
     let (screen, _) = draw(&state, 120, 30);
     assert!(
-        screen.contains("too slow to keep up live (some audio skipped)"),
+        screen
+            .lines()
+            .take(5)
+            .any(|row| row.contains("Live · audio skipped")),
         "{screen}"
     );
+}
+
+#[test]
+fn composer_and_controls_survive_resizing_and_keep_transparency() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut state = Screen::default();
+    state.input = "one\nא גוטן\nthird".into();
+    state.plain_log.push((false, "history".into()));
+    for (w, h) in [(24, 10), (31, 14), (39, 20), (40, 16), (64, 20), (96, 30)] {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| {
+            let hits = draw_plain(f, &state);
+            for hit in hits {
+                assert_eq!(hit.area.intersection(f.area()), hit.area);
+            }
+        })
+        .unwrap();
+        let text = rendered_text(&term);
+        assert!(text.contains("third▏"), "{text}");
+        if h >= 18 || w < 40 {
+            assert!(text.contains("one") && text.contains("ןטוג א"), "{text}");
+        }
+        assert_eq!(term.backend().buffer()[(0, h - 1)].bg, Color::Reset);
+    }
+}
+
+#[test]
+fn hover_actions_find_the_source_and_retry_only_on_request() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut state = Screen::default();
+    state.plain_log = vec![(true, String::new()), (false, "test transcript".into())];
+    let path = std::env::temp_dir().join(format!("{}.wav", uuid::Uuid::new_v4()));
+    std::fs::write(&path, crate::asr::wav(&[0.; 800]).unwrap()).unwrap();
+    state.voices.insert(
+        0,
+        Voice {
+            path: path.clone(),
+            seconds: 0.05,
+            peaks: vec![0],
+        },
+    );
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut hits = vec![];
+    term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+    let rect = hits
+        .iter()
+        .find(|h| h.action == Click::CopyAt(1))
+        .unwrap()
+        .area;
+    assert!(!hits.iter().any(|h| h.action == Click::Retry(1)));
+    state.hover = Some(messages::Hover::at(&hits, rect.x, rect.bottom()));
+    term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+    assert!(!hits.iter().any(|h| h.action == Click::Retry(1)));
+    state.hover = Some(messages::Hover::at(&hits, rect.x, rect.y));
+    term.draw(|f| {
+        hits = draw_plain(f, &state);
+    })
+    .unwrap();
+    let text = rendered_text(&term);
+    let row = text.lines().nth(usize::from(rect.bottom())).unwrap();
+    assert!(!row.contains("Copy") && !row.contains("Retry"));
+    for (n, action) in [
+        Click::CopyAt(1),
+        Click::Edit(1),
+        Click::VoiceToggle(0),
+        Click::Retry(1),
+        Click::Export(1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = rect.x + sat_u16(n) * 3 + 1;
+        assert_eq!(hit_at(&hits, x, rect.bottom()), Some(action));
+        assert_ne!(term.backend().buffer()[(x, rect.bottom())].symbol(), " ");
+    }
+    let retry = hits
+        .iter()
+        .find(|h| h.action == Click::Retry(1))
+        .unwrap()
+        .area;
+    assert_eq!(retry.y, rect.bottom());
+    state.hover = Some(messages::Hover::at(&hits, retry.x, retry.y));
+    term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+    assert_eq!(hit_at(&hits, retry.x, retry.y), Some(Click::Retry(1)));
+    state.hover = Some(messages::Hover::at(&hits, 0, 0));
+    term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+    assert!(!hits.iter().any(|h| h.action == Click::Retry(1)));
+    assert!(!rendered_text(&term).contains("Ctrl+K"));
+    assert_eq!(state.plain_log.len(), 2);
+    assert!(matches!(messages::retry(&mut state,1),Some(Job::Transcribe(p, _)) if p==path));
+    assert_eq!(state.voices[&2].path, path);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn recording_is_reviewed_before_submission_and_editor_survives_tab_switch() {
+    let mut state = Screen::default();
+    let (tx, _) = mpsc::unbounded_channel();
+    state.editor.insert(&mut state.input, "א גוטן");
+    state.editor.key(
+        &mut state.input,
+        KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
+    );
+    events::apply(
+        &mut state,
+        Update::Recorded("new.wav".into(), Ok((2., vec![0.3, 0.5]))),
+        &tx,
+    );
+    assert!(state.own_take && !state.busy && state.plain_log.is_empty());
+    assert_eq!(state.attachment.as_deref(), Some(Path::new("new.wav")));
+    switch_mode(&mut state);
+    assert!(state.input.is_empty() && state.attachment.is_none());
+    switch_mode(&mut state);
+    assert!(state.own_take);
+    let voice = review::take(&mut state).unwrap();
+    assert_eq!(voice.seconds, 2.);
+    state.editor.insert(&mut state.input, "x");
+    assert_eq!(state.input, "א גוטxן");
+}
+
+#[test]
+fn pagination_reaches_every_short_message() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut state = Screen::default();
+    for i in 0..60 {
+        state.plain_log.push((false, format!("note-{i:02}")));
+    }
+    let mut term = Terminal::new(TestBackend::new(64, 24)).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..65 {
+        let mut hits = vec![];
+        term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+        for h in hits {
+            if let Click::CopyAt(i) = h.action {
+                seen.insert(i);
+            }
+        }
+        if seen.contains(&0) {
+            break;
+        }
+        state.history.page(true);
+    }
+    assert_eq!(seen.len(), 60);
+}
+
+#[test]
+fn volume_feedback_previews_downloads_and_notices_follow_events() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut state = Screen::default();
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    let (tx, _) = mpsc::unbounded_channel();
+    state.demo_rec = Some(std::time::Instant::now());
+    state.levels = vec![0.; 16];
+    let mut hits = vec![];
+    term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+    let mic = hits
+        .iter()
+        .find(|h| h.action == Click::Record)
+        .unwrap()
+        .area;
+    let sample = |t: &Terminal<TestBackend>| {
+        (mic.y..mic.bottom())
+            .flat_map(|y| (mic.x..mic.right()).map(move |x| t.backend().buffer()[(x, y)].clone()))
+            .collect::<Vec<_>>()
+    };
+    let quiet = sample(&term);
+    state.levels.fill(0.9);
+    term.draw(|f| {
+        draw_plain(f, &state);
+    })
+    .unwrap();
+    if crate::audio::LIVE_LEVEL {
+        assert_ne!(quiet, sample(&term));
+    }
+    state.demo_rec = None;
+    state.busy = true;
+    events::apply(
+        &mut state,
+        Update::Preview("recording in progress".into()),
+        &tx,
+    );
+    assert!(state.preview.visible().starts_with("record"));
+    assert!(state.plain_log.is_empty());
+    events::apply(&mut state, Update::Done(Ok(json!({"text":"result"}))), &tx);
+    assert!(state.preview.visible().is_empty());
+    assert_eq!(state.plain_log, [(false, "result".to_string())]);
+    events::apply(&mut state, Update::Progress("model".into(), 25, 100), &tx);
+    term.draw(|f| {
+        draw_plain(f, &state);
+    })
+    .unwrap();
+    assert!(rendered_text(&term).contains("25%"));
+    state.progress = None;
+    let now = std::time::Instant::now();
+    for message in ["Saved", "Could not open file"] {
+        events::apply(&mut state, Update::Notice(message.into()), &tx);
+        events::expire_notice(&mut state, now);
+        term.draw(|f| {
+            draw_plain(f, &state);
+        })
+        .unwrap();
+        assert!(rendered_text(&term).contains(message));
+        events::expire_notice(&mut state, now + Duration::from_secs(5));
+        assert!(state.notice.is_empty());
+    }
+}
+
+#[test]
+fn inline_correction_has_one_word_one_action_row_and_keeps_the_draft() {
+    use ratatui::{Terminal, backend::TestBackend};
+    for (width, height) in [(24, 10), (40, 16), (286, 45)] {
+        let mut s = Screen::default();
+        s.plain_log.push((false, "העי, וואס איז נייעס?".into()));
+        s.tracks
+            .insert(0, transcript::parse(&s.plain_log[0].1, &json!({})));
+        s.input = "unsent draft".into();
+        let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut draw = |s: &Screen| {
+            let mut hits = vec![];
+            term.draw(|f| {
+                hits = draw_plain(f, s);
+            })
+            .unwrap();
+            (rendered_text(&term), hits)
+        };
+        for key in [KeyCode::Esc, KeyCode::Enter] {
+            transcript::select(&mut s, 0, 2, true);
+            let (text, hits) = draw(&s);
+            assert_eq!(text.matches("זיא").count(), 1, "{text}");
+            assert_eq!(text.matches("Save").count(), 1);
+            assert_eq!(text.matches("Cancel").count(), 1);
+            assert!(!text.contains("unsent draft"));
+            assert_eq!(hits.len(), 2);
+            for c in "זענען".chars() {
+                transcript::handle(&mut s, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            }
+            let (text, hits) = draw(&s);
+            assert!(text.contains("▏ןענעז"), "{text}");
+            let button = hits.iter().find(|h| h.action == Click::Key(key)).unwrap();
+            let Some(Click::Key(code)) = hit_at(&hits, button.area.x + 2, button.area.y) else {
+                panic!()
+            };
+            transcript::handle(&mut s, KeyEvent::new(code, KeyModifiers::NONE));
+            assert_eq!(s.input, "unsent draft");
+            assert_eq!(
+                s.plain_log[0].1,
+                if key == KeyCode::Esc {
+                    "העי, וואס איז נייעס?"
+                } else {
+                    "העי, וואס זענען נייעס?"
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn recording_signal_uses_measured_levels_and_fits_the_composer() {
+    let mut state = Screen::default();
+    state.levels = vec![0.; 100];
+    let quiet = voice::meter(&state, 32);
+    assert_eq!(quiet.width(), 32);
+    if crate::audio::LIVE_LEVEL {
+        state.levels.push(1.);
+        let loud = voice::meter(&state, 32);
+        assert_eq!(loud.width(), 32);
+        assert_ne!(quiet.spans.last(), loud.spans.last());
+        assert!(loud.to_string().ends_with("⣿"));
+    }
+}
+
+#[test]
+fn wide_header_and_composer_share_both_edges() {
+    use ratatui::{Terminal, backend::TestBackend};
+    for width in [280, 281] {
+        let mut term = Terminal::new(TestBackend::new(width, 40)).unwrap();
+        term.draw(|f| {
+            let mut state = Screen::default();
+            state.plain_log = vec![(false, "reply".into()), (true, "sent".into())];
+            let hits = draw_plain(f, &state);
+            assert_eq!(
+                hits.iter()
+                    .find(|h| h.action == Click::CopyAt(0))
+                    .unwrap()
+                    .area
+                    .x,
+                2
+            );
+            assert_eq!(
+                hits.iter()
+                    .find(|h| h.action == Click::Message(1))
+                    .unwrap()
+                    .area
+                    .right(),
+                width - 2
+            );
+            let edges = |y| {
+                let row = hits.iter().filter(|h| h.area.y == y);
+                (
+                    row.clone().map(|h| h.area.x).min().unwrap(),
+                    row.map(|h| h.area.right()).max().unwrap(),
+                )
+            };
+            let left = 2;
+            assert_eq!(edges(1).1, width - 2);
+            assert_eq!(edges(35), (left, width - 2));
+            assert_eq!(f.buffer_mut()[(left, 2)].symbol(), "3");
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn thinking_yields_to_streamed_text() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut picker = ratatui_image::picker::Picker::halfblocks();
+    picker.set_protocol_type(ratatui_image::picker::ProtocolType::Kitty);
+    GRAPHICS.with(|g| {
+        *g.borrow_mut() = Some(Graphics {
+            picker,
+            cache: Default::default(),
+            dark: [40; 3],
+            exact: true,
+        })
+    });
+    let mut state = Screen::default();
+    state.chat = true;
+    state.busy = true;
+    let mut term = Terminal::new(TestBackend::new(84, 25)).unwrap();
+    term.draw(|f| {
+        draw_plain(f, &state);
+    })
+    .unwrap();
+    let animated = GRAPHICS.with(|g| {
+        let mut g = g.borrow_mut();
+        let cache = &mut g.as_mut().unwrap().cache;
+        let found = cache.keys().any(|(key, _, _)| key.starts_with("thinking-"));
+        cache.clear();
+        found
+    });
+    state.preview.push("hello".into());
+    term.draw(|f| {
+        draw_plain(f, &state);
+    })
+    .unwrap();
+    let graphics = GRAPHICS.with(|g| g.borrow_mut().take().unwrap());
+    assert!(animated);
+    assert!(
+        !graphics
+            .cache
+            .keys()
+            .any(|(key, _, _)| key.starts_with("thinking-"))
+    );
+    assert!(
+        rendered_text(&term).contains(state.preview.visible())
+            && !state.preview.visible().is_empty()
+    );
+}
+
+#[test]
+fn hover_and_transcription_render_in_each_terminal_mode() {
+    use ratatui::{Terminal, backend::TestBackend};
+    use ratatui_image::picker::{Picker, ProtocolType};
+    for (protocol, phone, nerd) in [
+        (None, false, false),
+        (None, false, true),
+        (None, true, false),
+        (None, true, true),
+        (Some(ProtocolType::Kitty), false, false),
+        (Some(ProtocolType::Sixel), false, false),
+        (Some(ProtocolType::Iterm2), false, false),
+    ] {
+        PHONE_LOOK.with(|v| v.set(phone));
+        NERD_FOR_TEST.with(|v| v.set(Some(nerd)));
+        GRAPHICS.with(|v| {
+            *v.borrow_mut() = protocol.map(|kind| {
+                let mut picker = Picker::halfblocks();
+                picker.set_protocol_type(kind);
+                Graphics {
+                    picker,
+                    cache: Default::default(),
+                    dark: [40; 3],
+                    exact: kind == ProtocolType::Kitty,
+                }
+            })
+        });
+        let mut state = Screen::default();
+        state.rain_off = true;
+        let mut term = Terminal::new(TestBackend::new(96, 28)).unwrap();
+        let mut hits = vec![];
+        term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+        let close = hits
+            .iter()
+            .find(|h| h.action == Click::Key(KeyCode::Esc))
+            .unwrap()
+            .area;
+        let button = |term: &Terminal<TestBackend>| {
+            (close.y..close.bottom())
+                .flat_map(|y| {
+                    (close.x..close.right()).map(move |x| term.backend().buffer()[(x, y)].clone())
+                })
+                .collect::<Vec<_>>()
+        };
+        let normal = button(&term);
+        state.hover = Some(messages::Hover::Pointer {
+            x: close.x,
+            y: close.y,
+            menu: None,
+            since: std::time::Instant::now() - std::time::Duration::from_secs(1),
+        });
+        term.draw(|f| {
+            hits = draw_plain(f, &state);
+            navigation::highlight(f, &state, &hits);
+        })
+        .unwrap();
+        assert!(
+            button(&term) != normal,
+            "{protocol:?} phone={phone} nerd={nerd}"
+        );
+        assert!(rendered_text(&term).contains("Close"));
+        state.hover = None;
+        state.busy = true;
+        term.draw(|f| {
+            hits = draw_plain(f, &state);
+            navigation::highlight(f, &state, &hits);
+        })
+        .unwrap();
+        assert!(!rendered_text(&term).contains("Close"));
+        let text = rendered_text(&term);
+        let wave = text.lines().find(|l| l.contains('✦')).unwrap().trim();
+        assert_eq!(wave.chars().count(), usize::from(thinking::WIDTH));
+        GRAPHICS.with(|g| *g.borrow_mut() = None);
+        PHONE_LOOK.with(|v| v.set(false));
+        NERD_FOR_TEST.with(|v| v.set(None));
+    }
+}
+
+#[test]
+fn reader_from_chat_preserves_both_drafts() {
+    let mut s = Screen::default();
+    s.chat = true;
+    s.input = "unsent chat".into();
+    s.other_input = "transcription draft".into();
+    s.plain_log.push((false, "chat reply".into()));
+    reader::toggle(&mut s, true);
+    assert!(!s.chat);
+    assert!(s.live.as_ref().unwrap().reader.is_some());
+    s.live.as_mut().unwrap().push_demo_text("שלום");
+    stop_live(&mut s);
+    assert_eq!(s.input, "transcription draft");
+    assert_eq!(s.plain_log, [(false, "שלום".to_owned())]);
+    switch_mode(&mut s);
+    assert_eq!(s.input, "unsent chat");
+    assert_eq!(s.plain_log, [(false, "chat reply".to_owned())]);
+}
+
+#[test]
+fn compact_commands_and_audio_controls_follow_the_draft() {
+    use ratatui::{Terminal, backend::TestBackend};
+    for (width, height) in [(24, 10), (31, 12), (48, 14), (80, 24)] {
+        let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut state = Screen::default();
+        let mut hits = vec![];
+        term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+        for action in [Click::Commands, Click::Attach, Click::Record] {
+            assert!(
+                hits.iter().any(|h| h.action == action),
+                "{width}: {action:?}"
+            );
+        }
+        state.input = "draft".into();
+        term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+        assert!(hits.iter().any(|h| h.action == Click::Key(KeyCode::Enter)));
+        assert!(!hits.iter().any(|h| h.action == Click::Record));
+        let mut menu = palette::Palette::commands(&state, &hits);
+        term.draw(|f| menu.draw(f)).unwrap();
+        assert!(rendered_text(&term).contains("Commands"));
+        assert_eq!(state.input, "draft");
+    }
+}
+
+#[test]
+fn tiny_pane_can_decline_but_cannot_accept_clipped_terms() {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(24, 10)).unwrap();
+    let mut state = Screen::default();
+    state.share_card = Some(ShareCard::Ask);
+    let mut hits = vec![];
+    term.draw(|f| hits = draw_plain(f, &state)).unwrap();
+    assert!(rendered_text(&term).contains("Sharing is off"));
+    assert!(
+        hits.iter()
+            .any(|h| h.action == Click::Play(PlayClick::Share(false)))
+    );
+    assert!(
+        !hits
+            .iter()
+            .any(|h| h.action == Click::Play(PlayClick::Share(true)))
+    );
+}
+
+#[test]
+fn cancelling_discards_late_replies_and_restores_the_original_take() {
+    for (width, height) in [(24, 10), (80, 24)] {
+        let mut state = Screen::default();
+        state.input = "later draft".into();
+        state.busy = true;
+        let path = PathBuf::from("synthetic.wav");
+        state.voices.insert(
+            0,
+            Voice {
+                path: path.clone(),
+                seconds: 2.,
+                peaks: vec![1],
+            },
+        );
+        state.plain_log.push((true, String::new()));
+        let Job::Transcribe(_, replies) = stream::Pending::start(&mut state, path.clone(), true)
+        else {
+            unreachable!()
+        };
+        state.preview.push("partial".into());
+        let mut term =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        term.draw(|f| {
+            let hits = draw_plain(f, &state);
+            assert!(hits.iter().any(|h| h.action == Click::CancelTranscription));
+        })
+        .unwrap();
+        stream::Pending::cancel(&mut state);
+        assert!(
+            replies
+                .send(Update::Done(Ok(json!({"text":"late"}))))
+                .is_err()
+        );
+        assert!(!state.busy && state.preview.visible().is_empty());
+        assert!(state.plain_log.is_empty() && state.own_take);
+        assert_eq!(state.input, "later draft");
+        assert_eq!(review::take(&mut state).unwrap().path, path);
+    }
 }

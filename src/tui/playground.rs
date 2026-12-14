@@ -18,18 +18,10 @@ pub(super) const REASONS: [(&str, &str); 8] = [
     ("english", "English word"),
     ("custom", "Custom"),
 ];
-/// Each reason's tint: the terminal theme's own colors, as near as they come to the page's.
 fn tint(reason: &str) -> Color {
     match reason {
-        "wrong" => Color::Red,
-        "weird" => Color::Magenta,
-        "fluency" => Color::Yellow,
-        "accent" => Color::Cyan,
-        "loshn-koydesh" => Color::Blue,
-        "name" => Color::Green,
-        "english" => Color::LightRed,
-        "dropped" => Color::LightMagenta,
-        _ => Color::Gray,
+        "wrong" | "dropped" => THEME_RECORD,
+        _ => THEME_ACCENT,
     }
 }
 fn label(reason: &str) -> &'static str {
@@ -41,11 +33,11 @@ fn label(reason: &str) -> &'static str {
             .map_or("Custom", |(_, label)| label),
     }
 }
-/// A take's status as the page words and colors it.
+/// A take's status in the terminal theme.
 fn status(status: &str) -> (&'static str, Color) {
     match status {
-        "pending" => ("To review", Color::Yellow),
-        "correct" => ("Correct", Color::Green),
+        "pending" => ("To review", THEME_ACCENT),
+        "correct" => ("Correct", THEME_ACCENT),
         "fixed" => ("Fixed", THEME_ACCENT),
         _ => ("Tossed", Color::DarkGray),
     }
@@ -1975,11 +1967,7 @@ fn draw_record(frame: &mut Frame, state: &Screen, region: Rect, hits: &mut Vec<H
             let done = play.done();
             let w = col.width.min(40);
             let full = sat_u16((done.min(goal) * w as usize) / goal.max(1));
-            let color = if done >= goal {
-                Color::Green
-            } else {
-                THEME_ACCENT
-            };
+            let color = THEME_ACCENT;
             bare(
                 frame,
                 Rect::new(col.x + (col.width - w) / 2, y, w, 1),
@@ -2018,13 +2006,13 @@ fn draw_record(frame: &mut Frame, state: &Screen, region: Rect, hits: &mut Vec<H
         }
         Part::Stage if play.thinking => {
             let words = "Writing down what you said";
-            let w = (14 + 2 + width_of(words) + 4).min(col.width);
+            let w = (thinking::WIDTH + 2 + width_of(words) + 4).min(col.width);
             let (inner, style, _) = card(
                 frame,
                 Rect::new(col.x + (col.width - w) / 2, y + pad, w, 1),
                 (Color::Reset, surface()),
             );
-            let mut spans = thinking();
+            let mut spans = thinking::fallback();
             spans.push(Span::raw(format!("  {words}")));
             frame.render_widget(
                 Paragraph::new(Line::from(spans))
@@ -3089,6 +3077,14 @@ fn question(
     let agrees = |b: &(Line, Color, Click, bool)| {
         matches!(b.2, Click::Play(PlayClick::Accept | PlayClick::Share(true)))
     };
+    if !fits
+        && buttons
+            .iter()
+            .any(|b| matches!(b.2, Click::Play(PlayClick::Share(true))))
+    {
+        // Never show half a privacy notice or an opt-in without the terms.
+        lines = wrap(&["Sharing is off.", "", "Expand to review what gets shared."]);
+    }
     let buttons: Vec<_> = buttons.into_iter().filter(|b| fits || !agrees(b)).collect();
     let words = sat_u16(lines.len()).min(room);
     let total = words + 2 * pad + 1 + button_rows();

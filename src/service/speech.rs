@@ -163,6 +163,7 @@ impl App {
     async fn transcribe_on(
         &self,
         (version, engine): LoadedEngine,
+        feed: Option<super::progress::Feed>,
         bytes: Vec<u8>,
     ) -> Result<(Value, &'static str)> {
         let gpu_ok = self.gpu_ok.clone();
@@ -175,7 +176,11 @@ impl App {
                     / 16_000;
                 let before = engine.compute();
                 let started = std::time::Instant::now();
-                let text = engine.transcribe(&pcm);
+                let text = engine.transcribe_progress(&pcm, |text| {
+                    if let Some(tx) = &feed {
+                        super::progress::partial(tx, text);
+                    }
+                });
                 let took_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 let gpu_fallback = before == Compute::Gpu && engine.compute() != before;
                 if gpu_fallback {
@@ -209,7 +214,7 @@ impl App {
             .local_engine()
             .map_err(|e| Error(StatusCode::SERVICE_UNAVAILABLE, e))?
         {
-            Some(loaded) => self.transcribe_on(loaded, bytes).await?,
+            Some(loaded) => self.transcribe_on(loaded, None, bytes).await?,
             None => (self.transcribe(bytes).await?, "endpoint"),
         };
         Ok((
@@ -219,6 +224,13 @@ impl App {
     }
 
     pub(crate) async fn transcribe(&self, bytes: Vec<u8>) -> Result<Value> {
+        self.transcribe_progress(bytes, None).await
+    }
+    pub(super) async fn transcribe_progress(
+        &self,
+        bytes: Vec<u8>,
+        feed: Option<super::progress::Feed>,
+    ) -> Result<Value> {
         if bytes.is_empty() || bytes.len() > MAX_AUDIO {
             return Err(Error::bad("Audio must contain 1 byte..25 MiB"));
         }
@@ -228,7 +240,7 @@ impl App {
                 .local_engine()
                 .map_err(|e| Error(StatusCode::SERVICE_UNAVAILABLE, e))?
         {
-            return Ok(self.transcribe_on(loaded, bytes).await?.0);
+            return Ok(self.transcribe_on(loaded, feed, bytes).await?.0);
         }
         let endpoint = self.config.transcribe.as_ref().ok_or_else(|| {
             Error(
@@ -289,7 +301,35 @@ impl App {
             .get("text")
             .and_then(Value::as_str)
             .ok_or_else(|| Error::upstream("ASR returned no transcript"))?;
-        Ok(json!({"text":text,"language":"yi","model":endpoint.model}))
+        let mut transcript = json!({"text":text,"language":"yi","model":endpoint.model});
+        // Retain only word timing and score fields, never provider-specific metadata.
+        let nested = result["segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|segment| segment["words"].as_array().into_iter().flatten());
+        let direct = result["words"].as_array().filter(|words| !words.is_empty());
+        let words: Vec<_> = direct
+            .into_iter()
+            .flatten()
+            .chain(nested.filter(|_| direct.is_none()))
+            .filter_map(|w| {
+                let word = w["word"].as_str()?;
+                let confidence = w["confidence"]
+                    .as_f64()
+                    .or_else(|| w["probability"].as_f64());
+                Some(json!({
+                    "word":word,
+                    "start":w["start"].as_f64(),
+                    "end":w["end"].as_f64(),
+                    "confidence":confidence
+                }))
+            })
+            .collect();
+        if !words.is_empty() {
+            transcript["words"] = Value::Array(words);
+        }
+        Ok(transcript)
     }
 }
 

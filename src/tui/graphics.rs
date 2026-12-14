@@ -58,78 +58,6 @@ pub(super) fn noise(a: u64, b: u64) -> u64 {
     x ^ (x >> 29)
 }
 
-/// Live background: Yiddish letters raining in two layers, a dim slow one far away and a
-/// slightly brighter faster one up close, all very faint. The wallpaper shows between.
-pub(super) fn draw_rain(frame: &mut Frame, area: Rect) {
-    const LETTERS: [char; 22] = [
-        'א', 'ב', 'ג', 'ד', 'ה', 'ח', 'ט', 'כ', 'ל', 'מ', 'נ', 'ס', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש',
-        'ת', 'ו', 'ז', 'י',
-    ];
-    // Termux stretches a letter narrower than its cell to fill it, which turns the three
-    // slim ones (at the end of the list) into blobs with the phone's own font.
-    let letters = if outline() { 19 } else { 22 };
-    let t = started().elapsed().as_secs_f32();
-    let (accent, _) = theme_rgb();
-    let height = area.height as f32;
-    if area.height == 0 {
-        return;
-    }
-    let buffer = frame.buffer_mut();
-    // (layer, one column in N, slowest speed, speed range, shortest trail, brightness)
-    for (layer, every, slow, range, short, bright) in [
-        (1u64, 5u64, 0.8f32, 2.0f32, 6u64, 0.30f32),
-        (2, 12, 4.0, 5.0, 4, 0.38),
-    ] {
-        // Every other column, and each column in at most one layer, so drops never touch.
-        for column in (0..area.width).step_by(2) {
-            let seed = noise(column as u64, 101);
-            let mine = if layer == 1 {
-                seed.is_multiple_of(every)
-            } else {
-                !seed.is_multiple_of(5) && (seed / 7).is_multiple_of(every)
-            };
-            if !mine {
-                continue;
-            }
-            let speed = slow + ((seed >> 8) % 100) as f32 / 100.0 * range;
-            let trail = short + (seed >> 16) % 6;
-            let span = height + trail as f32 + ((seed >> 24) % 40) as f32;
-            let head = (t * speed + ((seed >> 32) % 1000) as f32) % span;
-            for k in 0..trail {
-                let row = head - k as f32;
-                if row < 0.0 || row >= height {
-                    continue;
-                }
-                // Letters flicker now and then, slower further up the trail.
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "elapsed seconds and grid row are non-negative and within screen height"
-                )]
-                let (tick, row_u64, row_u16) = ((t * 2.5) as u64 / (1 + k), row as u64, row as u16);
-                let idx =
-                    usize::try_from(noise(column as u64 * 977 + row_u64, tick + layer) % letters)
-                        .unwrap_or(0);
-                let letter = LETTERS[idx];
-                // A narrow band of mid tones: never bright, never black, so the letters sit
-                // quietly on light and dark wallpaper alike.
-                let fade = bright * (0.8 + 0.2 * (1.0 - k as f32 / trail as f32));
-                let color = if k == 0 {
-                    // The head is only a little brighter than its trail.
-                    let glow = |v: u8| clamp_u8(f32::from(v) * (bright + 0.06));
-                    Color::Rgb(glow(accent[0]), glow(accent[1]), glow(accent[2]))
-                } else {
-                    let dim = |v: u8| clamp_u8(f32::from(v) * fade);
-                    Color::Rgb(dim(accent[0]), dim(accent[1]), dim(accent[2]))
-                };
-                buffer[(area.x + column, area.y + row_u16)]
-                    .set_char(letter)
-                    .set_fg(color);
-            }
-        }
-    }
-}
-
 pub(super) struct Graphics {
     pub(super) picker: ratatui_image::picker::Picker,
     pub(super) cache:
@@ -155,14 +83,26 @@ pub(super) fn init_graphics() {
     use ratatui_image::picker::{Picker, ProtocolType};
     // Termux tells its background but not its palette: its own blue and red stand in, so the
     // falling letters match the buttons.
-    let (accent, record, dark) = theme_colors().unwrap_or(if termux() {
+    // Multiplexers can report image support even when the outer terminal drops
+    // the images. Keep controls visible unless passthrough is explicitly requested.
+    let text = match std::env::var("THREE_YIDDISH_GRAPHICS").as_deref() {
+        Ok("text") => true,
+        Ok("auto") => false,
+        _ => {
+            std::env::var_os("TMUX").is_some()
+                || std::env::var_os("STY").is_some()
+                || std::env::var("TERM")
+                    .is_ok_and(|t| t.starts_with("tmux") || t.starts_with("screen"))
+        }
+    };
+    let (accent, record, dark) = (!text).then(theme_colors).flatten().unwrap_or(if termux() {
         ([92, 92, 255], [255, 0, 0], [29, 39, 52])
     } else {
         ([107, 224, 211], [255, 119, 143], [29, 39, 52])
     });
     THEME.with(|t| t.set((accent, record, dark)));
     PHONE_LOOK.with(|o| o.set(termux()));
-    if termux() {
+    if text || termux() {
         // Termux draws no pictures, and it answers none of the picture questions.
         return;
     }
@@ -641,13 +581,14 @@ pub(super) fn outline_box(frame: &mut Frame, area: Rect, color: Color) {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn square(
     frame: &mut Frame,
+    state: &super::Screen,
     hits: &mut Vec<Hit>,
     area: Rect,
     (art, icon): (&str, &[&str]),
     color: Color,
-    action: Click,
-    enabled: bool,
+    (action, enabled): (Click, bool),
 ) {
+    let hot = enabled && state.over(area);
     let color = if enabled { color } else { Color::DarkGray };
     if outline_controls() && area.height >= 3 {
         // The phone look: a round outline with the icon inside. Only characters the phone's
@@ -666,16 +607,24 @@ pub(super) fn square(
             _ => icon[0],
         };
         // The record button is the one that matters: its outline is in its own color.
-        let edge = if matches!(art, "mic" | "stop") {
+        let edge = if hot {
+            THEME_ACCENT
+        } else if matches!(art, "mic" | "stop") {
             color
         } else {
             Color::DarkGray
         };
         outline_box(frame, area, edge);
+        let style = Style::default().fg(color).add_modifier(Modifier::BOLD);
+        let style = if hot {
+            style.add_modifier(Modifier::REVERSED)
+        } else {
+            style
+        };
         frame.render_widget(
             Paragraph::new(symbol)
                 .alignment(Alignment::Center)
-                .style(Style::default().fg(color).add_modifier(Modifier::BOLD)),
+                .style(style),
             Rect::new(area.x + 1, area.y + 1, area.width - 2, 1),
         );
         if enabled {
@@ -688,12 +637,18 @@ pub(super) fn square(
     let rgb = match color {
         THEME_ACCENT => accent,
         THEME_RECORD => record,
+        Color::Rgb(r, g, b) => [r, g, b],
         _ => [110, 118, 140],
     };
     if area.height >= 3
         && let Some(dark) = round_theme()
     {
-        let key = format!("button-{art}-{rgb:?}");
+        let key = format!("button-{art}-{rgb:?}-{hot}");
+        let (rgb, dark) = if hot {
+            (dark, if color == Color::Gray { accent } else { rgb })
+        } else {
+            (rgb, dark)
+        };
         if pixel_cell(frame, area, &key, |w, h| {
             crate::art::button(w, h, art, rgb, dark)
         }) {
@@ -733,6 +688,12 @@ pub(super) fn square(
     let symbol = if nerd_font() {
         // Real icons from the Nerd Font the terminal is using.
         match art {
+            "hosted" => "\u{f0c2}",
+            "sign-in" => "\u{f234}",
+            "profile" => "\u{f2bd}",
+            "private" => "\u{f023}",
+            "local" => "\u{f108}",
+            "model" => "\u{f1b3}",
             "plus" => "\u{f067}",
             "close" => "\u{f00d}",
             "refresh" => "\u{f021}",
@@ -759,7 +720,7 @@ pub(super) fn square(
             _ => icon[0],
         }
     };
-    text_plate(frame, area, symbol, color);
+    text_plate(frame, area, symbol, color, hot);
     if enabled {
         hits.push(Hit { area, action });
     }
@@ -768,8 +729,12 @@ pub(super) fn square(
 /// A filled shape out of characters, three rows tall with `text` on its middle row: a
 /// one-line pill with a Nerd Font, otherwise half blocks above and below (half a row of
 /// padding either side), the same shape as the typing bar.
-pub(super) fn text_plate(frame: &mut Frame, area: Rect, text: &str, color: Color) {
-    let fill = surface();
+fn text_plate(frame: &mut Frame, area: Rect, text: &str, color: Color, hot: bool) {
+    let (color, fill) = if hot {
+        (surface(), color)
+    } else {
+        (color, surface())
+    };
     let inner = area.width.saturating_sub(2) as usize;
     let slim = slim_round();
     if !slim {

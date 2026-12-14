@@ -16,13 +16,9 @@ use std::{
 
 /// What sharing sends, where it goes and what it is for: the words a yes is given to (the
 /// first-run question, the Sharing card and `3yiddish share on` all show them).
-pub const WHAT: &str = "What you transcribe here, your recordings and files with the text the \
-    app wrote, is sent to 3Yiddish with technical facts: app and model version, operating \
-    system, GPU or CPU, how long it took, and errors. No name or computer id goes with it. It \
-    is kept privately and used to test, and maybe later to improve, Yiddish speech to text.";
+pub use three_yiddish_client::TERMINAL_SHARING as WHAT;
 /// How to switch it off.
-pub const OFF: &str =
-    "You can switch it off any time in Contribute (the heart at the top), or: 3yiddish share off";
+pub const OFF: &str = "Stop sharing any time in Contribute or run 3yiddish share off.";
 
 /// Items waiting that make a batch.
 pub const BATCH: usize = 10;
@@ -46,7 +42,7 @@ pub const KINDS: [&str; 9] = [
 /// The stored answer: yes, no, or never asked (no file).
 pub fn answer_at(path: &Path) -> Option<bool> {
     match std::fs::read_to_string(path).ok()?.trim() {
-        "yes" => Some(true),
+        "yes" | "yes+app" => Some(true),
         "no" => Some(false),
         _ => None,
     }
@@ -75,6 +71,17 @@ pub fn active() -> bool {
 }
 pub fn allowed(answer: Option<bool>, owner: bool, demo: bool, relay_named: bool) -> bool {
     answer == Some(true) && !owner && (!demo || relay_named)
+}
+
+/// Terminal consent alone never opts local app transcriptions in.
+pub fn includes_app() -> bool {
+    std::fs::read_to_string(crate::paths::share()).is_ok_and(|v| v.trim() == "yes+app")
+}
+
+pub fn include_app() -> Result<()> {
+    anyhow::ensure!(!crate::phone::owner(), "Owner mode never shares");
+    std::fs::write(crate::paths::share(), "yes+app\n")?;
+    Ok(())
 }
 
 /// Store the answer. No (or off) also deletes the queue, and a send under way stops.
@@ -110,12 +117,17 @@ pub fn accept_contribute_at(
     queue: &Queue,
     owner: bool,
 ) -> Result<bool> {
+    // Keep a separately granted local-app opt-in. If the sharing write
+    // fails, do not leave a new contributor enrolled with partial settings.
     std::fs::write(accepted, crate::phone::CONSENT)?;
-    if owner {
-        return Ok(false);
+    if !owner
+        && answer_at(answer) != Some(true)
+        && let Err(error) = set_at(answer, queue, true)
+    {
+        let _ = std::fs::remove_file(accepted);
+        return Err(error);
     }
-    set_at(answer, queue, true)?;
-    Ok(true)
+    Ok(!owner)
 }
 
 fn millis() -> u64 {
@@ -178,11 +190,13 @@ pub fn wav_seconds(path: &Path) -> Option<f32> {
     use std::io::Read;
     let mut head = vec![0; 4096];
     let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
-    let head = &head[..n];
+    wav_duration(&head[..n], std::fs::metadata(path).ok()?.len())
+}
+
+fn wav_duration(head: &[u8], total: u64) -> Option<f32> {
     if head.get(0..4)? != b"RIFF" || head.get(8..12)? != b"WAVE" {
         return None;
     }
-    let total = std::fs::metadata(path).ok()?.len();
     let (mut at, mut rate) = (12, None);
     while at + 8 <= head.len() {
         let size = u32::from_le_bytes(head[at + 4..at + 8].try_into().ok()?) as u64;
@@ -225,7 +239,7 @@ impl Queue {
     }
     /// Queue a copy of `audio` with its facts; the queue then sheds its oldest items until it
     /// is within its caps. A file in a format the relay does not keep, or too large, is left out.
-    pub fn add(&self, audio: &Path, mut facts: Value) -> Result<()> {
+    pub fn add(&self, audio: &Path, facts: Value) -> Result<()> {
         let kind = audio
             .extension()
             .and_then(|e| e.to_str())
@@ -233,6 +247,20 @@ impl Queue {
             .filter(|e| KINDS.contains(&e.as_str()))
             .context("Not an audio format that is shared")?;
         let bytes = std::fs::metadata(audio)?.len();
+        self.store(&kind, bytes, facts, |dest| {
+            std::fs::copy(audio, dest)?;
+            Ok(())
+        })
+    }
+
+    fn store(
+        &self,
+        kind: &str,
+        bytes: u64,
+        mut facts: Value,
+        write: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<()> {
+        anyhow::ensure!(KINDS.contains(&kind), "Unsupported audio");
         if bytes == 0 || bytes > MOST_AUDIO {
             anyhow::bail!("Audio too large to share");
         }
@@ -253,7 +281,7 @@ impl Queue {
         facts["audio"] = json!(kind);
         // The audio first, the facts last: an item is whole once its facts are there.
         let copy = self.0.join(format!("{name}.{kind}"));
-        std::fs::copy(audio, &copy)?;
+        write(&copy)?;
         private(&copy)?;
         let part = self.0.join(format!("{name}.json.part"));
         std::fs::write(&part, serde_json::to_vec(&facts)?)?;
@@ -470,6 +498,55 @@ pub fn relay() -> String {
     crate::phone::relay()
 }
 
+/// Only the packaged app uses this bounded stdin protocol. No original paths.
+pub async fn receive_app() -> Result<()> {
+    use std::io::{BufRead, Read};
+    anyhow::ensure!(includes_app() && active(), "App sharing is off");
+    let mut reader = std::io::stdin().lock();
+    let mut header = String::new();
+    reader.by_ref().take(256 * 1024).read_line(&mut header)?;
+    anyhow::ensure!(header.ends_with('\n'), "Incomplete sharing header");
+    let meta: Value = serde_json::from_str(&header)?;
+    let mut data = Vec::new();
+    reader.take(MOST_AUDIO + 1).read_to_end(&mut data)?;
+    anyhow::ensure!(
+        meta["bytes"].as_u64() == Some(data.len() as u64),
+        "Incomplete audio"
+    );
+    let kind = if meta["recording"] == true {
+        "recording"
+    } else {
+        "file"
+    };
+    let result = if meta["failed"] == true {
+        Err("Local transcription failed".to_owned())
+    } else {
+        Ok(json!({"text":meta["text"], "model":meta["model"]}))
+    };
+    let details = facts(
+        kind,
+        wav_duration(&data, data.len() as u64),
+        Duration::from_millis(meta["ms"].as_u64().unwrap_or_default()),
+        meta["engine"].as_str(),
+        &result,
+    );
+    let queue = Queue::here();
+    anyhow::ensure!(includes_app() && active(), "App sharing is off");
+    queue.store(
+        meta["format"].as_str().unwrap_or_default(),
+        data.len() as u64,
+        details,
+        |path| {
+            std::fs::write(path, &data)?;
+            Ok(())
+        },
+    )?;
+    if queue.due(false) {
+        send(&queue, &relay(), false, active).await;
+    }
+    Ok(())
+}
+
 /// Queue one transcription the app made (when sharing is on), then send if a batch is due.
 /// Runs off the screen's thread.
 pub fn record(audio: &Path, facts: Value) {
@@ -551,6 +628,9 @@ pub(crate) mod tests {
         assert!(accept_contribute_at(&accepted, &answer, &queue, false).unwrap());
         assert_eq!(answer_at(&answer), Some(true));
         assert!(crate::phone::accepted(&accepted));
+        std::fs::write(&answer, "yes+app\n").unwrap();
+        assert!(accept_contribute_at(&accepted, &answer, &queue, false).unwrap());
+        assert_eq!(std::fs::read_to_string(&answer).unwrap(), "yes+app\n");
         set_at(&answer, &queue, false).unwrap();
         assert!(!accept_contribute_at(&accepted, &answer, &queue, true).unwrap());
         assert_eq!(answer_at(&answer), Some(false));

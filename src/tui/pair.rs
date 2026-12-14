@@ -131,30 +131,12 @@ pub(super) fn draw_pair(frame: &mut Frame, state: &Screen, area: Rect, hits: &mu
                 Style::default(),
             );
         }
-        let (takes, goal) = (
-            pair.and_then(|p| p["takes"].as_u64()).unwrap_or(0),
-            pair.and_then(|p| p["goal"].as_u64()).unwrap_or(100),
-        );
-        // A contributor's count has no goal.
-        let count = match (goal, takes) {
-            (0, 1) => "1 take done".to_owned(),
-            (0, _) => format!("{takes} takes done"),
-            _ => format!("{takes} of {goal} takes done"),
-        };
-        wrapped(&mut text, 5, &count, dim);
-        text.push((6, Line::raw("")));
-        wrapped(
-            &mut text,
-            4,
-            match field("transport") {
-                "tailscale-https" => "Secure link over Tailscale.",
-                "tailscale-http" => {
-                    "Plain link over Tailscale: the phone records with its own recorder."
-                }
-                _ => "Plain link on this network: the phone records with its own recorder.",
-            },
-            dim,
-        );
+        if let Some(pair) = pair {
+            use three_yiddish_client::pairing;
+            wrapped(&mut text, 5, &pairing::count(pair), dim);
+            text.push((6, Line::raw("")));
+            wrapped(&mut text, 4, pairing::transport(pair), dim);
+        }
         for line in field("hint").lines() {
             wrapped(&mut text, 3, line, Style::default().fg(THEME_RECORD));
         }

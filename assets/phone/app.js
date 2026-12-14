@@ -522,6 +522,9 @@ function startPage() {
     openSheet({start: p, end: p}, -1);
     $('right').focus();
   }
+  function revisionHeaders() {
+    return take.revision ? {'If-Match': take.revision} : {};
+  }
   async function save(toss) {
     if (busy || !take) return;
     if (!toss && typed != null && !typed.trim()) return say('Type what you said, or toss the take.');
@@ -532,7 +535,7 @@ function startPage() {
         typed: typed != null ? typed : null,
         toss,
       };
-      const item = await api(`takes/${take.n}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      const item = await api(`takes/${take.n}`, {method: 'POST', headers: {...revisionHeaders(), 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
       items = items.map(i => i.n === item.n ? item : i);
       say('');
       leaveReview();
@@ -552,7 +555,7 @@ function startPage() {
     if (busy || !take) return;
     busy = true;
     try {
-      await api(`takes/${take.n}`, {method: 'DELETE'});
+      await api(`takes/${take.n}`, {method: 'DELETE', headers: revisionHeaders()});
       items = items.filter(i => i.n !== take.n);
       if (loaded === take.n) { player.pause(); loaded = null; }
       take = null;

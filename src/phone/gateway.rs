@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Request, State},
-    http::{HeaderName, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 /// A take as the page gets it: the stored fields plus the draft split into words.
 fn shown(take: &freebench::Take) -> Value {
     let mut value = serde_json::to_value(take).unwrap_or_default();
+    value["revision"] = json!(take.revision());
     value["words"] = json!(freebench::words(&take.draft));
     value
 }
@@ -229,12 +230,32 @@ pub(super) async fn upload(State(app): State<App>, bytes: Bytes) -> Result<Json<
     Ok(Json(shown(&take)))
 }
 
+// Both writes and the revision check run under the controller's store lock.
+// Older terminal clients do not send a precondition.
+fn check_revision(app: &App, n: u32, headers: &HeaderMap) -> Result<()> {
+    if let Some(expected) = headers.get(header::IF_MATCH) {
+        let items = app.phone.takes().load().map_err(broken)?;
+        if !items
+            .iter()
+            .any(|t| t.n == n && t.revision().as_bytes() == expected.as_bytes())
+        {
+            return Err(fail(
+                StatusCode::PRECONDITION_FAILED,
+                "This take changed on another device. Reopen All takes before editing again.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn review(
     State(app): State<App>,
     Path(n): Path<u32>,
+    headers: HeaderMap,
     Json(review): Json<freebench::Review>,
 ) -> Result<Json<Value>> {
     let _guard = app.phone.store.lock().await;
+    check_revision(&app, n, &headers)?;
     let take = app
         .phone
         .takes()
@@ -243,8 +264,13 @@ pub(super) async fn review(
     Ok(Json(shown(&take)))
 }
 
-pub(super) async fn remove(State(app): State<App>, Path(n): Path<u32>) -> Result<Json<Value>> {
+pub(super) async fn remove(
+    State(app): State<App>,
+    Path(n): Path<u32>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
     let _guard = app.phone.store.lock().await;
+    check_revision(&app, n, &headers)?;
     app.phone
         .takes()
         .delete(n)

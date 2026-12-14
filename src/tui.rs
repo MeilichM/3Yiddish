@@ -2,8 +2,9 @@
 //! behind the local HTTP service.
 use anyhow::{Context, Result, bail};
 use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+    MouseButton, MouseEventKind,
 };
 use ratatui::{
     Frame,
@@ -19,16 +20,35 @@ use std::{
     time::Duration,
 };
 use tokio::sync::mpsc;
+mod actions;
+mod events;
+mod state;
+mod stream;
+use actions::click;
+use state::{Resume, Screen};
 mod clipboard;
+mod compact;
 mod draw;
+mod editor;
 mod graphics;
+mod history;
+mod hub;
 mod live;
+mod messages;
+mod navigation;
 mod pair;
+mod palette;
 mod playground;
+mod rain;
+mod reader;
+mod review;
 mod score;
+mod sessions;
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests;
+mod thinking;
+mod transcript;
 mod voice;
 
 pub use score::errors;
@@ -38,10 +58,9 @@ use clipboard::{attach_text, clipboard_text, copy_text, paste_clipboard, pick_fi
 use draw::draw_plain;
 use graphics::{
     Corner, NERD, THEME_ACCENT, THEME_RECORD, art_columns, bar_ends, button_columns, clamp_u8,
-    corner, draw_rain, init_graphics, mode_icon, model_icon, nerd_font, noise, outline,
-    outline_box, outline_controls, pill_caps, pixel_art, pixel_cell, plate, plate_ends,
-    quiet_stderr, round_theme, sat_u16, slim_round, square, started, surface, surface_rgb,
-    theme_rgb,
+    corner, init_graphics, mode_icon, model_icon, nerd_font, noise, outline, outline_box,
+    outline_controls, pill_caps, pixel_art, pixel_cell, plate, plate_ends, quiet_stderr,
+    round_theme, sat_u16, slim_round, square, started, surface, surface_rgb, theme_rgb,
 };
 #[cfg(test)]
 use graphics::{GRAPHICS, Graphics, NERD_FOR_TEST, PHONE_LOOK, names_nerd_font};
@@ -55,16 +74,18 @@ use playground::{Page, PlayClick, ShareCard};
 use score::{clean, visual};
 use voice::{
     PEAKS, VOICE_WIDTH, Voice, VoicePlay, bar, clock, draw_voice, finish_recording, peaks,
-    save_take, thinking, voice_seek, voice_spans, voice_toggle,
+    save_take, voice_seek, voice_spans, voice_toggle,
 };
 enum Update {
+    Preview(String),
     Status(Value),
     /// A transcript (or, in chat, the reply) from the service, or why there is none.
     Done(Result<Value, String>),
     /// Chat: what the service heard in the recording just sent, shown as the user's words.
-    Heard(String),
+    Heard(String, Value),
     /// Newer app release / newer (or first) model found by the background check.
-    Available(Option<String>, Option<String>),
+    AppAvailable(Option<String>),
+    ModelAvailable(Option<String>),
     /// Progress or result of an app/model update, shown as the notice line.
     Upgrade(String, bool),
     /// The models that can be picked (published or on disk), found in the background.
@@ -111,189 +132,8 @@ const SPACE_RELEASE_MS: u128 = 250;
 type Clip = arboard::Clipboard;
 #[cfg(target_os = "android")]
 type Clip = ();
-#[derive(Default)]
-struct Screen {
-    /// This session's messages, newest last; `true` marks what the user sent (a file name,
-    /// a recording), `false` a transcript.
-    plain_log: Vec<(bool, String)>,
-    /// Sent recordings and files, by their place in `plain_log`: shown as voice notes.
-    voices: std::collections::HashMap<usize, Voice>,
-    /// Chatting (true) or writing down what is said (false). The messages, voice notes and
-    /// draft of the one not showing wait in `other_*`.
-    chat: bool,
-    other_log: Vec<(bool, String)>,
-    other_voices: std::collections::HashMap<usize, Voice>,
-    other_input: String,
-    /// The voice note being listened to.
-    voice_play: Option<VoicePlay>,
-    /// Microphone loudness over the current recording, one value per screen refresh.
-    levels: Vec<f32>,
-    rec_started: Option<std::time::Instant>,
-    /// Space to talk: the last Space seen, whether a hold (a run of repeats) is under way, and
-    /// a lone Space that is either a tap to stop or the start of that run.
-    space_last: Option<std::time::Instant>,
-    space_hold: bool,
-    space_tap: Option<std::time::Instant>,
-    /// Demo mode's pretend recording.
-    demo_rec: Option<std::time::Instant>,
-    /// The response just copied by a click, for a moment of feedback.
-    copied: Option<(usize, std::time::Instant)>,
-    /// The notice on screen and when it appeared, so it can clear by itself.
-    notice_since: Option<(String, std::time::Instant)>,
-    /// Kept alive so copied text stays on the clipboard (Linux drops it with the owner).
-    #[cfg_attr(target_os = "android", allow(dead_code))]
-    clipboard: Option<Clip>,
-    input: String,
-    status: Option<Value>,
-    /// The engine (true: GPU) a click asked for, shown at once while the service switches.
-    compute_switch: Option<bool>,
-    /// Demo mode's pretend engine, for a service that does not report one.
-    demo_gpu: Option<bool>,
-    /// Updates found at startup (app version, model label) and whether one is running.
-    app_update: Option<String>,
-    model_update: Option<String>,
-    /// The active model's name, when there is more than one to pick and a click can switch.
-    model_switch: Option<String>,
-    /// The models that can be picked: published, or on disk.
-    catalog: Vec<crate::model::Listing>,
-    /// The question to download the model at this place in `catalog`.
-    model_card: Option<usize>,
-    /// A download under way: what it is, bytes done and bytes in all.
-    progress: Option<(String, u64, u64)>,
-    /// How much chat takes to download here (None: not known, or chat does not run here).
-    chat_size: Option<u64>,
-    /// The question to download chat.
-    chat_card: bool,
-    /// Termux with the phone's own font: offer the font in which Yiddish letters read well.
-    font_offer: bool,
-    upgrading: bool,
-    /// A new version was just put in place: the refresh button is for starting it.
-    restart_due: bool,
-    /// The playground is switched on here (`3yiddish playground on`): Pair phone shows.
-    playground: bool,
-    /// The phone pairing as the service last told it.
-    pair: Option<Value>,
-    /// The pairing view (QR code, address) is open in place of the chat.
-    pair_view: bool,
-    /// A Pair or Unpair click is on its way to the service.
-    pair_busy: bool,
-    /// A key press asked for by a click, handled like the key itself.
-    pending_key: Option<KeyCode>,
-    busy: bool,
-    notice: String,
-    playback: Option<crate::audio::Playback>,
-    recording: Option<crate::audio::Recorder>,
-    recording_path: Option<PathBuf>,
-    /// Active continuous Live transcription session, if turned on.
-    live: Option<live::LiveSession>,
-    /// Monotonically increases each time Live starts or stops so stale replies are dropped.
-    live_generation: u64,
-    /// The playground's screens (where it is switched on).
-    play: playground::Play,
-    /// Sharing is on here: the heart in the top bar is full, and Contribute can stop it.
-    sharing: bool,
-    /// The sharing card is showing: the first-run question, or the chip's card.
-    share_card: Option<ShareCard>,
-}
-/// What Refresh carries over to the new program: the chat and what is being typed. Every
-/// field is optional, and unknown ones are ignored, so a file written by an older version
-/// (which had more to carry) still opens.
-#[derive(Default, Serialize, Deserialize)]
-struct Resume {
-    #[serde(default)]
-    input: String,
-    /// The chat: (sent by the user, text) for each message.
-    #[serde(default)]
-    plain_log: Vec<(bool, String)>,
-    /// Its voice notes: (message number, file, seconds, wave).
-    #[serde(default)]
-    voices: Vec<(usize, PathBuf, f32, Vec<u8>)>,
-    /// The pairing view was open.
-    #[serde(default)]
-    pair_view: bool,
-    /// The playground was showing (true) or the chat (false); none from a version without
-    /// it, or where the playground is off: the playground then opens first.
-    #[serde(default)]
-    playground_view: Option<bool>,
-    /// Chat was showing, and the messages and draft of the side that was not.
-    #[serde(default)]
-    chat: bool,
-    #[serde(default)]
-    other_log: Vec<(bool, String)>,
-    #[serde(default)]
-    other_input: String,
-}
-impl Resume {
-    fn capture(s: &Screen) -> Self {
-        Self {
-            pair_view: s.pair_view,
-            playground_view: s.playground.then_some(s.play.view),
-            input: s.input.clone(),
-            plain_log: s.plain_log.clone(),
-            chat: s.chat,
-            // Without its voice notes: a recording that was sent shows as its text only.
-            other_log: s
-                .other_log
-                .iter()
-                .filter(|(_, text)| !text.is_empty())
-                .cloned()
-                .collect(),
-            other_input: s.other_input.clone(),
-            // The chat's voice notes only (a playground take is fetched again).
-            voices: s
-                .voices
-                .iter()
-                .filter(|(index, _)| **index < s.plain_log.len())
-                .map(|(index, v)| (*index, v.path.clone(), v.seconds, v.peaks.clone()))
-                .collect(),
-        }
-    }
-    fn apply(self, s: &mut Screen) {
-        s.pair_view = self.pair_view;
-        s.input = self.input;
-        s.plain_log = self.plain_log;
-        s.chat = self.chat;
-        s.other_log = self.other_log;
-        s.other_input = self.other_input;
-        s.voices = self
-            .voices
-            .into_iter()
-            .map(|(index, path, seconds, peaks)| {
-                (
-                    index,
-                    Voice {
-                        path,
-                        seconds,
-                        peaks,
-                    },
-                )
-            })
-            .collect();
-    }
-    fn save(&self) -> Result<PathBuf> {
-        use std::io::Write;
-        let bytes = serde_json::to_vec(self)?;
-        if bytes.len() > 8 * 1024 * 1024 {
-            bail!("Workspace is too large to refresh safely");
-        }
-        let path =
-            std::env::temp_dir().join(format!("3yiddish-refresh-{}.json", uuid::Uuid::new_v4()));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&path)?;
-        if let Err(error) = file.write_all(&bytes) {
-            let _ = std::fs::remove_file(&path);
-            return Err(error.into());
-        }
-        Ok(path)
-    }
-}
 struct Exit {
+    used_local: bool,
     refresh: Option<PathBuf>,
 }
 fn reload(path: &Path) -> Result<()> {
@@ -324,7 +164,8 @@ impl Drop for Restore {
         let _ = crossterm::execute!(
             std::io::stdout(),
             DisableMouseCapture,
-            DisableBracketedPaste
+            DisableBracketedPaste,
+            DisableFocusChange
         );
         // Closing with a click or a tap: the button's release is still on its way, and
         // would be typed into the shell as stray characters. Take in what arrives shortly.
@@ -353,6 +194,10 @@ async fn json_response(response: reqwest::Response) -> Result<Value> {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Click {
+    Account,
+    Service,
+    Commands,
+    CancelTranscription,
     Key(KeyCode),
     /// Open the pairing view (and pair, when no phone is paired yet).
     Pair,
@@ -377,7 +222,13 @@ enum Click {
     GetFont,
     Compute,
     Attach,
+    RemoveAttachment,
     CopyAt(usize),
+    Message(usize),
+    Edit(usize),
+    Retry(usize),
+    Export(usize),
+    Word(usize, usize),
     VoiceToggle(usize),
     /// Jump to this many thousandths of the way through.
     VoiceSeek(usize, u16),
@@ -416,9 +267,16 @@ fn switch_compute(state: &mut Screen) -> Option<bool> {
     state.compute_switch = Some(!gpu);
     Some(!gpu)
 }
-/// The active model's name for the switch chip; None with fewer than two models installed.
-/// The name of the model in use, when there is more than one to pick from (on disk or
-/// published): then the model button shows it.
+fn hosted_shortcut(s: &Screen, button: Click) -> bool {
+    s.hub.hosted
+        && !s.busy
+        && !s.upgrading
+        && !recording(s)
+        && !live_active(s)
+        && (button == Click::Key(KeyCode::Char('r'))
+            || (button == Click::UpdateApp && s.app_update.is_some()))
+}
+/// Show the current model when the user has a choice of models.
 fn model_switch_label(catalog: &[crate::model::Listing]) -> Option<String> {
     let root = crate::paths::models();
     let all = crate::model::installed(&root);
@@ -443,7 +301,7 @@ fn hit_at(hits: &[Hit], x: u16, y: u16) -> Option<Click> {
 type Control<'a> = (&'a str, Click, bool);
 /// Work for the service: a recording or file to write down, or a chat turn.
 enum Job {
-    Transcribe(PathBuf),
+    Transcribe(PathBuf, mpsc::UnboundedSender<Update>),
     /// A live utterance piece (rolling preview or finalized) to transcribe in memory.
     LiveChunk {
         generation: u64,
@@ -467,7 +325,8 @@ async fn chat(
     heard: &mpsc::UnboundedSender<Update>,
 ) -> Result<Value> {
     if let Some(path) = audio {
-        let said = transcribe(client, base, path).await?["text"]
+        let response = transcribe(client, base, path, heard).await?;
+        let said = response["text"]
             .as_str()
             .unwrap_or_default()
             .trim()
@@ -475,30 +334,20 @@ async fn chat(
         if said.is_empty() {
             bail!("Could not hear anything.");
         }
-        let _ = heard.send(Update::Heard(said.clone()));
+        let _ = heard.send(Update::Heard(said.clone(), response));
         log.push((true, said));
     }
-    // The last turns only: what a small model can keep in mind.
-    let from = log.len().saturating_sub(12);
-    let from = (from..log.len()).find(|&i| log[i].0).unwrap_or(from);
-    let messages: Vec<Value> = log[from..]
-        .iter()
-        .filter(|(_, text)| !text.trim().is_empty())
-        .map(|(user, text)| json!({"role": if *user { "user" } else { "assistant" }, "content": text}))
-        .collect();
-    let answer = json_response(
-        client
-            .post(format!("{base}/v1/chat/completions"))
-            .json(&json!({"messages": messages}))
-            .send()
-            .await?,
-    )
-    .await?;
-    let reply = answer
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .context("No reply")?;
-    Ok(json!({"text": reply}))
+    let (_, input) = log.pop().context("Enter a message")?;
+    let mut context = three_yiddish_client::Conversation::from_pairs(
+        log.windows(2)
+            .filter(|pair| pair[0].0 && !pair[1].0)
+            .map(|pair| (pair[0].1.as_str(), pair[1].1.as_str())),
+    );
+    let feed = three_yiddish_client::PreviewFeed::default();
+    let service =
+        three_yiddish_client::LocalService::new(client.clone(), base).with_previews(feed.clone());
+    let answer = stream::relay(service.chat(&mut context, None, &input), feed, heard).await?;
+    Ok(json!({"text":three_yiddish_client::answer(&answer)?}))
 }
 /// "Downloading our Whisper-based model ▕██████░░░░░░░░░░▏ 37%".
 fn progress_bar(what: &str, done: u64, total: u64) -> String {
@@ -522,15 +371,15 @@ fn offer(state: &Screen) -> Option<(Click, &'static str)> {
     if state.upgrading || state.restart_due {
         return None;
     }
-    let model = state.model_update.as_deref();
+    let model = state.model_update.as_deref().filter(|_| !state.hub.hosted);
     if model == Some("first") {
-        Some((Click::UpdateModel, "Click the arrow to get the model."))
+        Some((Click::UpdateModel, "Speech model needed  ↓"))
     } else if state.app_update.is_some() {
-        Some((Click::UpdateApp, "New version: click the arrow."))
+        Some((Click::UpdateApp, "App update available  ↓"))
     } else if model.is_some() {
-        Some((Click::UpdateModel, "New model: click the arrow."))
-    } else if state.font_offer {
-        Some((Click::GetFont, "Click the arrow for a better font."))
+        Some((Click::UpdateModel, "Model update available  ↓"))
+    } else if state.font_offer && !state.hub.hosted {
+        Some((Click::GetFont, "Terminal font available  ↓"))
     } else {
         None
     }
@@ -554,11 +403,23 @@ fn chat_offered(state: &Screen) -> bool {
 }
 /// Switch between writing down and chatting: each keeps its own messages and its own draft.
 fn switch_mode(state: &mut Screen) {
+    state.hover = None;
     state.chat = !state.chat;
+    std::mem::swap(&mut state.private_rows, &mut state.other_private_rows);
+    state.correction = None;
+    state.edit_mode = false;
+    std::mem::swap(&mut state.tracks, &mut state.other_tracks);
+    std::mem::swap(&mut state.corrections, &mut state.other_corrections);
+    state.focus = None;
+    std::mem::swap(&mut state.own_take, &mut state.other_own_take);
+    std::mem::swap(&mut state.attachment, &mut state.other_attachment);
+    std::mem::swap(&mut state.editor, &mut state.other_editor);
+    std::mem::swap(&mut state.history, &mut state.other_history);
     std::mem::swap(&mut state.plain_log, &mut state.other_log);
     std::mem::swap(&mut state.voices, &mut state.other_voices);
     std::mem::swap(&mut state.input, &mut state.other_input);
     state.voice_play = None;
+    state.playback = None;
     state.copied = None;
 }
 
@@ -580,6 +441,9 @@ fn sync_live_bubble(state: &mut Screen) {
         return;
     };
     let text = live.display_text();
+    if let Some(reader) = live.reader.as_mut() {
+        reader.update(&text, std::time::Instant::now());
+    }
     if text.is_empty() {
         return;
     }
@@ -594,14 +458,23 @@ fn sync_live_bubble(state: &mut Screen) {
     live.log_index = Some(idx);
 }
 fn start_live(state: &mut Screen, demo: bool) {
+    if state.hub.hosted {
+        hub::choose(state, hub::Action::LivePrompt(false));
+        return;
+    }
     if !demo && !crate::audio::LIVE_CAPTURE {
         state.notice = "Live transcription requires a desktop microphone.".into();
         state.notice_since = None;
         return;
     }
-    if state.chat || state.play.view || state.pair_view || state.busy || recording(state) {
+    if state.play.view || state.pair_view || state.busy || recording(state) {
         return;
     }
+    // Live always writes into the transcription tab. Keep both drafts intact.
+    if state.chat {
+        switch_mode(state);
+    }
+    state.history.offset = 0;
     state.live_generation = state.live_generation.saturating_add(1);
     let recorder = (!demo).then(crate::audio::Recorder::start_now);
     state.levels.clear();
@@ -637,27 +510,35 @@ fn toggle_live(state: &mut Screen, demo: bool) {
     }
 }
 /// Send one audio payload (`wav` bytes) to `/v1/audio/transcriptions`.
-async fn transcribe_wav(client: &reqwest::Client, base: &str, wav: Vec<u8>) -> Result<Value> {
-    if wav.len() > 25 * 1024 * 1024 {
-        bail!("Recording exceeds 25 MiB");
-    }
-    let form = reqwest::multipart::Form::new().part(
-        "file",
-        reqwest::multipart::Part::bytes(wav).file_name("recording.wav"),
-    );
-    let result = json_response(
-        client
-            .post(format!("{base}/v1/audio/transcriptions"))
-            .multipart(form)
-            .send()
-            .await?,
-    )
-    .await?;
+async fn transcribe_wav(
+    client: &reqwest::Client,
+    base: &str,
+    wav: Vec<u8>,
+    feed: Option<&mpsc::UnboundedSender<Update>>,
+) -> Result<Value> {
+    let service = three_yiddish_client::LocalService::new(client.clone(), base);
+    let result = if let Some(tx) = feed {
+        let previews = three_yiddish_client::PreviewFeed::default();
+        let service = service.with_previews(previews.clone());
+        stream::relay(
+            service.audio("recording.wav", wav, None, false),
+            previews,
+            tx,
+        )
+        .await?
+    } else {
+        service.audio("recording.wav", wav, None, false).await?
+    };
     result["text"].as_str().context("No transcript")?;
     Ok(result)
 }
 /// Send one audio file to the service and return its answer (`text` holds the transcript).
-async fn transcribe(client: &reqwest::Client, base: &str, path: &Path) -> Result<Value> {
+async fn transcribe(
+    client: &reqwest::Client,
+    base: &str,
+    path: &Path,
+    feed: &mpsc::UnboundedSender<Update>,
+) -> Result<Value> {
     let metadata = tokio::fs::metadata(path)
         .await
         .context("Cannot read recording")?;
@@ -665,9 +546,46 @@ async fn transcribe(client: &reqwest::Client, base: &str, path: &Path) -> Result
         bail!("Recording exceeds 25 MiB");
     }
     let bytes = tokio::fs::read(path).await?;
-    transcribe_wav(client, base, bytes).await
+    transcribe_wav(client, base, bytes, Some(feed)).await
 }
 pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
+    run_with_session(client, base, None).await
+}
+
+pub async fn run_with_session(
+    client: reqwest::Client,
+    base: String,
+    imported: Option<three_yiddish_client::session::TerminalFile>,
+) -> Result<()> {
+    run_interactive(client, base, imported, None, false).await
+}
+pub async fn run_interactive(
+    client: reqwest::Client,
+    base: String,
+    imported: Option<three_yiddish_client::session::TerminalFile>,
+    start: Option<tokio::sync::oneshot::Sender<()>>,
+    local: bool,
+) -> Result<()> {
+    let local_api = three_yiddish_client::LocalService::new(client.clone(), &base);
+    let (activate, local_ready) = tokio::sync::oneshot::channel();
+    let (signal, trigger) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        if trigger.await.is_ok() {
+            if let Some(start) = start {
+                let _ = start.send(());
+            }
+            let _ = activate.send(());
+        }
+    });
+    // Only the portable, text-only fields cross into the native resume schema.
+    // A fresh ID prevents autosave from overwriting an existing session.
+    let imported = imported
+        .map(|mut file| {
+            file.session.id = uuid::Uuid::new_v4().to_string();
+            serde_json::from_slice::<Resume>(&serde_json::to_vec(&file)?)
+        })
+        .transpose()
+        .context("Cannot restore terminal session")?;
     let (tx, rx) = mpsc::unbounded_channel::<Update>();
     let (jobs, mut pending) = mpsc::unbounded_channel::<Job>();
     let (compute_actions, mut compute_pending) = mpsc::unbounded_channel::<bool>();
@@ -727,6 +645,9 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
     let status_client = client.clone();
     let status_base = base.clone();
     let refresh = tokio::spawn(async move {
+        if local_ready.await.is_err() {
+            return;
+        }
         // The service's status every two seconds; the phone pairing every second, where
         // there is a playground.
         for tick in 0u64.. {
@@ -756,8 +677,8 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
     let (close_client, close_base) = (client.clone(), base.clone());
     let worker = tokio::spawn(async move {
         while let Some(job) = pending.recv().await {
-            let path = match job {
-                Job::Transcribe(path) => path,
+            let (path, replies) = match job {
+                Job::Transcribe(path, replies) => (path, replies),
                 Job::LiveChunk {
                     generation,
                     kind,
@@ -770,7 +691,7 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
                     let started = std::time::Instant::now();
                     let result =
                         match tokio::task::spawn_blocking(move || crate::asr::wav(&pcm)).await {
-                            Ok(Ok(wav)) => transcribe_wav(&client, &base, wav)
+                            Ok(Ok(wav)) => transcribe_wav(&client, &base, wav, None)
                                 .await
                                 .map_err(|e| e.to_string()),
                             Ok(Err(e)) => Err(e.to_string()),
@@ -802,21 +723,21 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
                 }
             };
             let started = std::time::Instant::now();
-            let result = transcribe(&client, &base, &path)
-                .await
-                .map_err(|e| e.to_string());
+            let result = tokio::select! {
+                biased;
+                () = replies.closed() => continue,
+                result = transcribe(&client, &base, &path, &replies) => result.map_err(|e| e.to_string()),
+            };
             if crate::share::active() {
                 let took = started.elapsed();
                 // Which engine ran it: the service's own word, read just after.
-                let engine = async {
-                    let status =
-                        json_response(client.get(format!("{base}/v1/status")).send().await?)
-                            .await?;
-                    anyhow::Ok(status["compute"]["mode"].as_str().map(str::to_owned))
-                }
-                .await
-                .ok()
-                .flatten();
+                let engine = tokio::select! {
+                    () = replies.closed() => continue,
+                    status = async {
+                        let status = json_response(client.get(format!("{base}/v1/status")).send().await?).await?;
+                        anyhow::Ok(status["compute"]["mode"].as_str().map(str::to_owned))
+                    } => status.ok().flatten(),
+                };
                 let (path, result) = (path.clone(), result.clone());
                 tokio::task::spawn_blocking(move || {
                     // Made in the app (state/recordings), or a file someone attached.
@@ -834,9 +755,7 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
                     crate::share::record(&path, facts);
                 });
             }
-            if done_tx.send(Update::Done(result)).is_err() {
-                break;
-            }
+            let _ = replies.send(Update::Done(result));
         }
     });
     // The window was closed, or the program was told to stop: the phone's page still comes
@@ -866,7 +785,20 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
         }
     }
     let result = tokio::task::spawn_blocking(move || {
-        terminal(rx, jobs, compute_actions, pair_actions, play_jobs, tx)
+        terminal(
+            rx,
+            jobs,
+            compute_actions,
+            pair_actions,
+            play_jobs,
+            tx,
+            Startup {
+                imported,
+                signal,
+                local,
+                local_api,
+            },
+        )
     })
     .await?;
     if let Some(worker) = play_worker {
@@ -877,7 +809,7 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
     compute_worker.abort();
     pair_worker.abort();
     let exit = result?;
-    if exit.refresh.is_none() && crate::share::active() {
+    if exit.used_local && exit.refresh.is_none() && crate::share::active() {
         // Quitting sends what sharing has waiting, for a few seconds at most; the rest goes
         // next time.
         let _ = tokio::time::timeout(
@@ -909,6 +841,12 @@ pub async fn run(client: reqwest::Client, base: String) -> Result<()> {
     }
     Ok(())
 }
+struct Startup {
+    imported: Option<Resume>,
+    signal: tokio::sync::oneshot::Sender<()>,
+    local: bool,
+    local_api: three_yiddish_client::LocalService,
+}
 fn terminal(
     mut updates: mpsc::UnboundedReceiver<Update>,
     jobs: mpsc::UnboundedSender<Job>,
@@ -916,7 +854,14 @@ fn terminal(
     pair_actions: mpsc::UnboundedSender<bool>,
     play_jobs: mpsc::UnboundedSender<playground::Job>,
     tx: mpsc::UnboundedSender<Update>,
+    startup: Startup,
 ) -> Result<Exit> {
+    let Startup {
+        imported,
+        signal,
+        local,
+        local_api,
+    } = startup;
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         bail!("The app needs an interactive terminal; use CLI commands in scripts");
@@ -930,13 +875,23 @@ fn terminal(
     init_graphics();
     // The microphone opens with the first take and closes again after a quiet while
     // (MIC_REST), so an idle app holds nothing open.
-    crossterm::execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+    crossterm::execute!(
+        std::io::stdout(),
+        EnableMouseCapture,
+        EnableBracketedPaste,
+        EnableFocusChange
+    )?;
     // Background check for a newer app and model; never blocks the screen, silent offline.
     let check_tx = tx.clone();
     std::thread::spawn(move || {
         let app = crate::update::latest()
             .ok()
             .filter(|v| crate::update::newer(env!("CARGO_PKG_VERSION"), v));
+        let _ = check_tx.send(Update::AppAvailable(app));
+    });
+    // Fetch the model catalog only once, when the user first chooses Local.
+    let check_tx = tx.clone();
+    let mut local_checks = Some(move || {
         let have = crate::model::current(&crate::paths::models()).map(|(v, ..)| v);
         // Without a model the button to get one shows even offline (it then says so).
         let model = if have.is_none() {
@@ -951,7 +906,7 @@ fn terminal(
                 .filter(|wanted| *wanted)
                 .map(|_| "new".to_owned())
         };
-        let _ = check_tx.send(Update::Available(app, model));
+        let _ = check_tx.send(Update::ModelAvailable(model));
         let _ = check_tx.send(Update::Catalog(crate::model::catalog(
             &crate::paths::models(),
         )));
@@ -963,6 +918,9 @@ fn terminal(
         model_switch: model_switch_label(&[]),
         ..Screen::default()
     };
+    let demo = std::env::var_os("THREE_YIDDISH_DEMO").is_some();
+    let mut store = sessions::Store::new("state/sessions".into(), !demo);
+    let mut saved_at = std::time::Instant::now();
     let mut playground_view = None;
     if let Some(path) = std::env::var_os("THREE_YIDDISH_TUI_RESUME") {
         let path = PathBuf::from(path);
@@ -978,23 +936,48 @@ fn terminal(
             resume.apply(&mut state);
         }
     }
+    if std::env::var_os("THREE_YIDDISH_TUI_RESUME").is_none() {
+        match store.list() {
+            Ok(list) => {
+                if let Some(saved) = list.into_iter().next() {
+                    saved.apply(&mut state);
+                }
+            }
+            Err(error) => state.notice = format!("Cannot load sessions: {error}"),
+        }
+    }
+    if let Some(imported) = imported {
+        imported.apply(&mut state);
+        playground_view = Some(false);
+    }
+    if !demo && !cfg!(target_os = "android") {
+        state.hub.local_api = Some(local_api);
+        state.hub.init(Some(signal), !local);
+        if state.hub.hosted && state.chat {
+            switch_mode(&mut state)
+        }
+    } else {
+        let _ = signal.send(());
+    }
     state.font_offer = crate::font::wanted();
     state.playground = crate::phone::playground();
     // Sharing: asked once (a fresh install, or one from before the question), never on the
     // owner's own computer; what has waited an hour goes now.
     state.sharing = crate::share::on();
-    if crate::share::ask() {
+    if !state.hub.hosted && crate::share::ask() {
         state.share_card = Some(ShareCard::Ask);
     }
-    crate::share::nudge(false);
+
     let mut share_seen = std::time::Instant::now();
     // Takes' temporary files a closed window left behind go first.
     if state.playground {
         playground::sweep(false);
     }
     // With the playground on, the app opens in it (or where Refresh left it).
-    state.play.view = state.playground && playground_view.unwrap_or_else(crate::phone::owner);
-    if !state.playground {
+    state.play.view = !state.hub.hosted
+        && state.playground
+        && playground_view.unwrap_or_else(crate::phone::owner);
+    if !state.playground || state.hub.hosted {
         state.pair_view = false;
     } else if crate::paths::pair_code().exists() {
         // A phone was paired when the app last ran (or before this Refresh): its link works
@@ -1003,7 +986,6 @@ fn terminal(
         state.pair_busy = true;
     }
     // THREE_YIDDISH_DEMO: canned replies, for trying the screen without a microphone.
-    let demo = std::env::var_os("THREE_YIDDISH_DEMO").is_some();
     state.demo_gpu = demo.then_some(true);
     // Demo mode starts with a couple of messages so the screen can be judged at a glance.
     if demo && state.plain_log.is_empty() {
@@ -1038,199 +1020,52 @@ fn terminal(
     }
     // When something last happened: for a short while after, the screen keeps its full pace.
     let mut stirred = std::time::Instant::now();
+    let mut live_hold = reader::Hold::default();
     // The microphone was last used then (None: it is closed).
     let mut mic_used: Option<std::time::Instant> = None;
+    let mut hits = Vec::new();
+    let mut dirty = true;
     loop {
+        if !state.hub.hosted
+            && let Some(checks) = local_checks.take()
+        {
+            crate::share::nudge(false);
+            std::thread::spawn(checks);
+        }
+        let frame_start = std::time::Instant::now();
+        dirty |= hub::poll(&mut state);
+        if state.chat && state.hub.hosted {
+            // Opening an existing chat session must never route chat text to Hosted.
+            state.hub.activate_local();
+        }
         if recording(&state) || live_active(&state) {
             mic_used = Some(std::time::Instant::now());
         } else if mic_used.is_some_and(|at| at.elapsed() >= MIC_REST) {
             crate::audio::rest();
             mic_used = None;
         }
+        while let Some(update) = state.pending.as_mut().and_then(stream::Pending::next) {
+            if matches!(update, Update::Done(_)) {
+                state.pending = None;
+            }
+            events::apply(&mut state, update, &play_jobs);
+            dirty = true;
+            stirred = std::time::Instant::now();
+        }
         while let Ok(update) = updates.try_recv() {
-            // The regular status look every second is not news.
+            // The regular status look every second is not news unless something actually changed.
+            let changed = match &update {
+                Update::Status(v) => state.status.as_ref() != Some(v),
+                Update::Pair(Ok(v), false) => state.pair.as_ref() != Some(v),
+                _ => true,
+            };
+            if changed {
+                dirty = true;
+            }
             if !matches!(update, Update::Status(_) | Update::Pair(_, false)) {
                 stirred = std::time::Instant::now();
             }
-            match update {
-                Update::Status(v) => state.status = Some(v),
-                Update::Pair(result, answer) => {
-                    if answer {
-                        state.pair_busy = false;
-                    }
-                    match result {
-                        Ok(v) => state.pair = Some(v),
-                        Err(e) => state.notice = plain_alert(&e),
-                    }
-                }
-                Update::Compute(result) => {
-                    state.compute_switch = None;
-                    match result {
-                        // Kept until the next status refresh brings the same news.
-                        Ok(v) => {
-                            if v.get("mode").is_some()
-                                && let Some(status) =
-                                    state.status.as_mut().and_then(Value::as_object_mut)
-                            {
-                                status.insert("compute".into(), v);
-                            }
-                        }
-                        Err(e) => state.notice = format!("Engine: {e}"),
-                    }
-                }
-                Update::Available(app, model) => {
-                    state.app_update = app;
-                    state.model_update = model;
-                }
-                Update::Catalog(list) => {
-                    // Nothing to transcribe with yet: the first thing asked is whether to
-                    // download the model (after the sharing question, if that is up).
-                    let none = crate::model::current(&crate::paths::models()).is_none();
-                    if none && list.first().is_some_and(|m| !m.installed) {
-                        state.model_card = Some(0);
-                    }
-                    state.catalog = list;
-                    state.model_switch = model_switch_label(&state.catalog);
-                }
-                Update::Progress(label, done, total) => {
-                    state.progress = Some((label, done, total));
-                }
-                Update::ChatSize(size) => state.chat_size = size,
-                Update::ChatReady => {
-                    if !state.chat {
-                        switch_mode(&mut state);
-                    }
-                }
-                Update::Upgrade(text, finished) => {
-                    state.notice = text;
-                    // The same words again (a second try) stay up for their full time.
-                    state.notice_since = None;
-                    if finished {
-                        state.upgrading = false;
-                        state.restart_due |= state.notice.starts_with("Updated to");
-                        state.progress = None;
-                        // A second model may have arrived: its switch button shows at once.
-                        state.model_switch = model_switch_label(&state.catalog);
-                    }
-                }
-                Update::Play(answer) => playground::answer(&mut state, answer, &play_jobs),
-                Update::Recorded(path, result) if state.play.pending.as_ref() == Some(&path) => {
-                    playground::recorded(&mut state, path, result, &play_jobs);
-                }
-                Update::Recorded(path, result) => {
-                    state.busy = false;
-                    match result {
-                        Ok((seconds, levels)) => {
-                            if let Some(voice) = state.voices.values_mut().find(|v| v.path == path)
-                            {
-                                voice.seconds = seconds;
-                                // No live level came from the microphone (a phone): the
-                                // wave is drawn from the finished take.
-                                if voice.peaks.iter().all(|p| *p == 0) {
-                                    voice.peaks = peaks(&levels);
-                                }
-                            }
-                            jobs.send(if state.chat {
-                                Job::Chat {
-                                    log: state.plain_log.clone(),
-                                    audio: Some(path),
-                                }
-                            } else {
-                                Job::Transcribe(path)
-                            })?;
-                            state.busy = true;
-                        }
-                        Err(error) => {
-                            // The take never became a voice note: take its empty bubble away.
-                            if let Some(index) = state
-                                .voices
-                                .iter()
-                                .find(|(_, v)| v.path == path)
-                                .map(|(index, _)| *index)
-                                && index + 1 == state.plain_log.len()
-                            {
-                                state.voices.remove(&index);
-                                state.plain_log.pop();
-                            }
-                            state.notice = if termux() {
-                                error
-                            } else {
-                                format!("Microphone recording failed: {error}")
-                            };
-                        }
-                    }
-                }
-                Update::Notice(text) => {
-                    state.notice = text;
-                    state.notice_since = None;
-                }
-                Update::Again(Some(label)) => state.model_update = Some(label),
-                Update::Again(None) => state.font_offer = crate::font::wanted(),
-                Update::Picked(path) => {
-                    if let Some(path) = path {
-                        state.input = path;
-                        state.pending_key = Some(KeyCode::Enter);
-                    }
-                }
-                Update::Heard(said) => state.plain_log.push((true, said)),
-                Update::Done(result) => {
-                    state.busy = false;
-                    match result {
-                        Ok(value) => {
-                            state.notice.clear();
-                            let answer = value["text"].as_str().unwrap_or_default().trim();
-                            if answer.is_empty() {
-                                state.notice = "Could not hear anything.".into();
-                            } else {
-                                state.plain_log.push((false, answer.to_owned()));
-                            }
-                        }
-                        Err(error) => state.notice = plain_alert(&error),
-                    }
-                }
-                Update::LiveChunk {
-                    generation,
-                    kind,
-                    result,
-                    audio_ms,
-                    took_ms,
-                } => {
-                    if state
-                        .live
-                        .as_ref()
-                        .is_some_and(|live| live.generation == generation)
-                    {
-                        match result {
-                            Ok(value) => {
-                                let gpu_fallback = value["gpu_fallback"].as_bool().unwrap_or(false);
-                                let srv_took = value["took_ms"].as_u64().unwrap_or(took_ms);
-                                let srv_audio = value["audio_ms"].as_u64().unwrap_or(audio_ms);
-                                let text =
-                                    value["text"].as_str().unwrap_or_default().trim().to_owned();
-                                if let Some(live) = &mut state.live {
-                                    live.record_result(
-                                        kind,
-                                        &text,
-                                        srv_audio,
-                                        srv_took,
-                                        gpu_fallback,
-                                    );
-                                }
-                                if gpu_fallback && state.notice.is_empty() {
-                                    state.notice = "GPU unavailable — switched to CPU.".into();
-                                }
-                                sync_live_bubble(&mut state);
-                            }
-                            Err(error) => {
-                                if let Some(live) = &mut state.live {
-                                    live.in_flight = false;
-                                }
-                                state.notice = plain_alert(&error);
-                            }
-                        }
-                    }
-                }
-            }
+            events::apply(&mut state, update, &play_jobs);
         }
         // The microphone could not be opened (found out in the background).
         if let Some(error) = state.recording.as_mut().and_then(|r| r.failed()) {
@@ -1239,10 +1074,16 @@ fn terminal(
             state.play.recording = false;
             state.notice = error;
             state.notice_since = None;
+            dirty = true;
         }
         // The recording hit its time limit by itself.
         if state.recording.as_ref().is_some_and(|r| r.finished()) {
             finish_recording(&mut state, &tx);
+            dirty = true;
+        }
+        if live_hold.ready(std::time::Instant::now()) {
+            reader::toggle(&mut state, demo);
+            dirty = true;
         }
         // Continuous Live transcription: drain audio, send rolling previews mid-sentence
         // when the worker is idle, and commit final utterances cleanly on pauses.
@@ -1298,21 +1139,19 @@ fn terminal(
                 state.notice = err;
                 state.notice_since = None;
             } else {
-                if demo_tick
-                    || state
-                        .live
-                        .as_ref()
-                        .is_some_and(|l| !l.display_text().is_empty())
-                {
+                if demo_tick {
                     sync_live_bubble(&mut state);
+                } else if let Some(reader) = state.live.as_mut().and_then(|l| l.reader.as_mut()) {
+                    reader.advance(std::time::Instant::now());
                 }
                 if let Some(job) = next_job {
                     jobs.send(job)?;
                 }
             }
         }
-        if state.playback.as_mut().is_some_and(|p| p.done()) {
+        if state.voice_play.is_none() && state.playback.as_mut().is_some_and(|p| p.done()) {
             state.playback = None;
+            dirty = true;
         }
         // Space to talk: the hold ended (its repeats stopped), or a lone tap asked to stop.
         // Only with no key waiting to be read: after a slow moment (a big redraw, a busy
@@ -1370,73 +1209,325 @@ fn terminal(
             }
             None => state.rec_started = None,
         }
-        // A voice note stops at its end.
-        if let Some(play) = &state.voice_play {
-            let seconds = state.voices.get(&play.index).map_or(0.0, |v| v.seconds);
-            let finished = state.playback.as_mut().is_some_and(|p| p.done());
-            if finished || (seconds > 0.0 && play.position() >= seconds) {
-                state.voice_play = None;
-                state.playback = None;
-            }
-        }
-        // Alerts go away by themselves after a few seconds.
-        if state.notice.is_empty() {
-            state.notice_since = None;
-        } else if state
-            .notice_since
-            .as_ref()
-            .is_none_or(|(text, _)| *text != state.notice)
-        {
-            state.notice_since = Some((state.notice.clone(), std::time::Instant::now()));
-        } else if state
-            .notice_since
-            .as_ref()
-            .is_some_and(|(_, at)| at.elapsed().as_secs() >= 4)
-        {
-            state.notice.clear();
-        }
+        let had_notice = state.notice_since.is_some();
+        let had_copied = state.copied.is_some();
+        let had_voice = state.voice_play.is_some();
+        voice::tick(&mut state);
+        events::expire_notice(&mut state, std::time::Instant::now());
         playground::tick(&mut state, &play_jobs);
+        if had_voice
+            || (had_notice && state.notice_since.is_none())
+            || (had_copied && state.copied.is_none())
+        {
+            dirty = true;
+        }
         // `3yiddish share on|off` in a shell shows here within a second.
         if share_seen.elapsed() >= Duration::from_secs(1) {
             share_seen = std::time::Instant::now();
-            state.sharing = crate::share::on();
+            let now_sharing = crate::share::on();
+            if state.sharing != now_sharing {
+                state.sharing = now_sharing;
+                dirty = true;
+            }
             if state.share_card == Some(ShareCard::Ask) && !crate::share::ask() {
                 state.share_card = None;
+                dirty = true;
             }
         }
-        let mut hits = Vec::new();
-        terminal.draw(|f| {
-            hits = draw_plain(f, &state);
-        })?;
+        if saved_at.elapsed() >= Duration::from_secs(1) {
+            if let Err(e) = store.save(&state) {
+                state.notice = format!("Cannot save session: {e}");
+                dirty = true;
+            }
+            saved_at = std::time::Instant::now();
+        }
+        if !state.chat
+            && (state.hub.hosted
+                || (state.hub.enabled && state.hub.is_private())
+                || state.retry.is_some_and(|i| state.private_rows.contains(&i)))
+            && let Some(index) = state.retry.take()
+        {
+            hub::retry(&mut state, index);
+            dirty = true;
+        }
+        if let Some(index) = state.retry.take()
+            && let Some(job) = messages::retry(&mut state, index)
+        {
+            state.history.offset = 0;
+            state.busy = true;
+            jobs.send(job)?;
+            dirty = true;
+        }
+        if let Some(index) = state.history.target.take() {
+            let w = terminal.size()?.width;
+            let width = usize::from(w.saturating_sub(if w >= 80 { 4 } else { 2 }));
+            let wrap = if w < 40 {
+                width.saturating_sub(2).max(1)
+            } else {
+                (width * 3 / 4).clamp(20, 76)
+            };
+            state.history.offset = (index + 1..state.plain_log.len())
+                .map(|i| history::height(&state, i, wrap, round_theme().is_some()))
+                .sum();
+            dirty = true;
+        }
+        // Active work (recording, live, busy, playback) keeps full 20 Hz pace.
+        // Idle rain pauses after `rain::IDLE` or on `FocusLost`, skipping `terminal.draw`
+        // completely so GPU-accelerated terminals (Ghostty/Hyprland) stay at 0% idle load.
+        let active = recording(&state)
+            || live_active(&state)
+            || state.busy
+            || state.upgrading
+            || state.progress.is_some()
+            || state.voice_play.is_some()
+            || state.playback.is_some()
+            || state.play.thinking
+            || state.play.recording;
+        let lively = active || (!state.unfocused && stirred.elapsed() < Duration::from_secs(3));
+        let rain_animating = rain::animating(&state, stirred.elapsed(), active);
+        if rain_animating {
+            state.rain_paused_at = None;
+        } else if rain::enabled(&state) && state.rain_paused_at.is_none() {
+            state.rain_paused_at = Some(started().elapsed().as_secs_f32());
+        }
+        if dirty || lively || rain_animating {
+            hits.clear();
+            terminal.draw(|f| {
+                hits = draw_plain(f, &state);
+                navigation::highlight(f, &state, &hits);
+                hub::draw(&mut state, f);
+                if let Some(menu) = &mut state.palette {
+                    menu.draw(f);
+                }
+            })?;
+            dirty = false;
+        }
+        if !state.play.view && !state.pair_view {
+            state.history.offset = state.history.offset.min(state.history.limit.get());
+        }
         // A key asked for by a click (or by Space to talk) is not one the user typed.
         let mut typed = false;
         let key = if let Some(code) = state.pending_key.take() {
+            dirty = true;
             KeyEvent::new(code, KeyModifiers::NONE)
         } else {
-            // While something moves (a take, a transcription, playback, a download, the
-            // moments after a click) the screen redraws twenty times a second; at rest, once
-            // a second, so an idle app costs next to nothing.
-            let lively = recording(&state)
-                || live_active(&state)
-                || state.busy
-                || state.upgrading
-                || state.progress.is_some()
-                || state.voice_play.is_some()
-                || state.playback.is_some()
-                || state.play.thinking
-                || state.play.recording
-                || stirred.elapsed() < Duration::from_secs(3);
-            let pace = if lively { 50 } else { 1000 };
-            if !event::poll(Duration::from_millis(pace))? {
+            let pace = if lively {
+                50
+            } else if rain_animating {
+                125
+            } else {
+                500
+            };
+            // Include layout, rasterization and terminal writes in the live frame budget.
+            let wait = if state
+                .live
+                .as_ref()
+                .and_then(|l| l.reader.as_ref())
+                .is_some_and(reader::Reader::moving)
+            {
+                Duration::from_micros(8_333).saturating_sub(frame_start.elapsed())
+            } else if live_active(&state) {
+                Duration::from_micros(16_667).saturating_sub(frame_start.elapsed())
+            } else {
+                Duration::from_millis(pace)
+            };
+            if !event::poll(wait)? {
                 continue;
             }
-            stirred = std::time::Instant::now();
-            match event::read()? {
+            let mut input = event::read()?;
+            dirty = true;
+            if state.hub.opened()
+                && !matches!(input,Event::Key(k) if k.code==KeyCode::Char('q') && k.modifiers.contains(KeyModifiers::CONTROL))
+            {
+                hub::input(&mut state, input);
+                continue;
+            }
+            if state.hub.submitting() {
+                match input {
+                    Event::Key(k) if k.kind == KeyEventKind::Press && k.code == KeyCode::Esc => {
+                        hub::cancel(&mut state)
+                    }
+                    Event::Mouse(m)
+                        if m.kind == MouseEventKind::Down(MouseButton::Left)
+                            && hit_at(&hits, m.column, m.row)
+                                == Some(Click::CancelTranscription) =>
+                    {
+                        hub::cancel(&mut state)
+                    }
+                    Event::Key(k)
+                        if k.code == KeyCode::Char('q')
+                            && k.modifiers.contains(KeyModifiers::CONTROL) =>
+                    {
+                        break;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if live_hold.handle(&input, &hits, std::time::Instant::now(), &mut state, demo) {
+                continue;
+            }
+            match input {
+                Event::FocusLost => {
+                    state.unfocused = true;
+                    dirty = state.hover.take().is_some();
+                    continue;
+                }
+                Event::FocusGained => {
+                    state.unfocused = false;
+                    state.rain_paused_at = None;
+                    stirred = std::time::Instant::now();
+                    continue;
+                }
+                _ => {
+                    state.unfocused = false;
+                    stirred = std::time::Instant::now();
+                }
+            }
+            if let Event::Mouse(mouse) = input
+                && let Some(menu) = state.palette.as_mut()
+            {
+                let size = terminal.size()?;
+                let Some(code) = menu.mouse(mouse, Rect::new(0, 0, size.width, size.height)) else {
+                    continue;
+                };
+                input = Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+            }
+            if matches!(
+                input,
+                Event::Resize(..)
+                    | Event::FocusLost
+                    | Event::Key(_)
+                    | Event::Mouse(event::MouseEvent {
+                        kind: MouseEventKind::Down(_),
+                        ..
+                    })
+            ) {
+                state.hover = None;
+            }
+            match input {
+                Event::Paste(value) if state.palette.is_some() => {
+                    if let Some(menu) = state.palette.as_mut() {
+                        menu.paste(&value);
+                    }
+                    continue;
+                }
+
+                Event::Key(key)
+                    if key.kind == KeyEventKind::Press
+                        && state.palette.is_some()
+                        && !(key.code == KeyCode::Char('q')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)) =>
+                {
+                    let menu = state.palette.take().unwrap();
+                    match menu.key(key, &mut state, &mut store) {
+                        Ok(Some(action))
+                            if hits.iter().any(|h| h.action == action)
+                                || hosted_shortcut(&state, action)
+                                || matches!(
+                                    action,
+                                    Click::CopyAt(_)
+                                        | Click::VoiceToggle(_)
+                                        | Click::Key(KeyCode::F(9))
+                                ) =>
+                        {
+                            match click(
+                                &mut state,
+                                action,
+                                &tx,
+                                &compute_actions,
+                                &pair_actions,
+                                &play_jobs,
+                            )? {
+                                Some(k) => k,
+                                None => continue,
+                            }
+                        }
+                        Err(e) => {
+                            state.notice = e.to_string();
+                            continue;
+                        }
+                        _ => continue,
+                    }
+                }
+                Event::Paste(value) if state.correction.is_some() => {
+                    if let Some(edit) = &mut state.correction {
+                        edit.paste(&value);
+                    }
+                    continue;
+                }
+                Event::Mouse(mouse) if state.correction.is_some() => {
+                    if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+                        continue;
+                    }
+                    match hit_at(&hits, mouse.column, mouse.row) {
+                        Some(Click::Key(code @ (KeyCode::Enter | KeyCode::Esc))) => {
+                            KeyEvent::new(code, KeyModifiers::NONE)
+                        }
+                        _ => continue,
+                    }
+                }
+                Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved => {
+                    state.hover = Some(messages::Hover::at(&hits, mouse.column, mouse.row));
+                    continue;
+                }
+                Event::Key(key) if state.correction.is_some() => key,
+                Event::Key(key)
+                    if key.kind == KeyEventKind::Press
+                        && (!state.play.view
+                            || state.play.focus.is_none()
+                            || key.code == KeyCode::BackTab)
+                        && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) =>
+                {
+                    navigation::advance(
+                        &mut state,
+                        &hits,
+                        key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT),
+                    );
+                    continue;
+                }
+                Event::Key(key)
+                    if key.kind == KeyEventKind::Press
+                        && key.code == KeyCode::Enter
+                        && navigation::active(&state, &hits).is_some() =>
+                {
+                    let action = state.focus.take().unwrap();
+                    match click(
+                        &mut state,
+                        action,
+                        &tx,
+                        &compute_actions,
+                        &pair_actions,
+                        &play_jobs,
+                    )? {
+                        Some(key) => key,
+                        None => continue,
+                    }
+                }
                 Event::Key(key) => {
+                    if key.kind == KeyEventKind::Press
+                        && state.focus.take().is_some()
+                        && key.code == KeyCode::Esc
+                    {
+                        continue;
+                    }
+                    state.hover = None;
                     typed = true;
                     key
                 }
-                Event::Paste(_) if state.share_card.is_some() => continue,
+                Event::Paste(_)
+                    if state.share_card.is_some()
+                        || state.pair_view
+                        || state.chat_card
+                        || state.model_card.is_some()
+                        || state.play.consent
+                        || (!state.play.view
+                            && (state.attachment.is_some()
+                                || recording(&state)
+                                || live_active(&state))) =>
+                {
+                    continue;
+                }
                 Event::Paste(text) if state.play.view && !state.pair_view => {
                     playground::paste(&mut state, &text);
                     continue;
@@ -1455,7 +1546,25 @@ fn terminal(
                     playground::scroll(&mut state, mouse.kind == MouseEventKind::ScrollUp);
                     continue;
                 }
+                Event::Mouse(mouse)
+                    if !state.pair_view
+                        && state.share_card.is_none()
+                        && matches!(
+                            mouse.kind,
+                            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                        ) =>
+                {
+                    state.hover = None;
+                    let up = mouse.kind == MouseEventKind::ScrollUp;
+                    if let Some(reader) = state.live.as_mut().and_then(|l| l.reader.as_mut()) {
+                        reader.scroll(up);
+                    } else {
+                        state.history.scroll(up, 3);
+                    }
+                    continue;
+                }
                 Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                    state.focus = None;
                     let Some(action) = hit_at(&hits, mouse.column, mouse.row) else {
                         continue;
                     };
@@ -1475,6 +1584,75 @@ fn terminal(
             }
         };
         if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        if key.code == KeyCode::Char('q') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            break;
+        }
+        if !state.pair_view
+            && !state.play.view
+            && state.share_card.is_none()
+            && state.correction.is_none()
+            && !state.chat_card
+            && state.model_card.is_none()
+            && !state.play.consent
+            && (key.modifiers.contains(KeyModifiers::CONTROL)
+                || (key.code == KeyCode::Char('/')
+                    && key.modifiers.is_empty()
+                    && state.input.is_empty()))
+        {
+            match key.code {
+                KeyCode::Char('y') if state.input.is_empty() && !state.editor.can_redo() => {
+                    if let Some((&i, _)) = state.tracks.last_key_value()
+                        && let Some((_, text)) = state.plain_log.get(i).cloned()
+                    {
+                        copy_text(&mut state, &text, &tx);
+                    }
+                    continue;
+                }
+                KeyCode::Char('k' | '/') => {
+                    state.palette = Some(palette::Palette::commands(&state, &hits));
+                    continue;
+                }
+                KeyCode::Char('f') => {
+                    match palette::Palette::search(&state, &mut store) {
+                        Ok(menu) => state.palette = Some(menu),
+                        Err(e) => state.notice = e.to_string(),
+                    }
+                    continue;
+                }
+                KeyCode::Char('e') => {
+                    state.notice = match sessions::export(&state, "txt", None) {
+                        Ok(path) => format!("Saved {}", path.display()),
+                        Err(e) => e.to_string(),
+                    };
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if !state.pair_view
+            && !state.play.view
+            && state.share_card.is_none()
+            && state.correction.is_none()
+            && !state.chat_card
+            && state.model_card.is_none()
+            && !state.play.consent
+            && voice::shortcut(&mut state, key)
+        {
+            continue;
+        }
+        if !state.pair_view
+            && !state.play.view
+            && state.share_card.is_none()
+            && !recording(&state)
+            && !live_active(&state)
+            && !state.chat_card
+            && state.model_card.is_none()
+            && !state.play.consent
+            && state.attachment.is_none()
+            && transcript::handle(&mut state, key)
+        {
             continue;
         }
         // The sharing card: Esc and Enter are No thanks (the question) or Keep sharing and
@@ -1565,7 +1743,46 @@ fn terminal(
                 _ => continue,
             }
         }
-        // Space, with nothing typed: hold to talk, let go to send; a single tap starts and
+        if !state.play.view && !state.pair_view && !recording(&state) && !live_active(&state) {
+            if key.code == KeyCode::Esc && state.pending.is_some() {
+                stream::Pending::cancel(&mut state);
+                continue;
+            }
+            if key.code == KeyCode::Char('o')
+                && key.modifiers.contains(KeyModifiers::CONTROL)
+                && !state.busy
+            {
+                pick_file(tx.clone());
+                continue;
+            }
+            if state.attachment.is_some() {
+                match key.code {
+                    KeyCode::Esc | KeyCode::Delete | KeyCode::Backspace => {
+                        review::discard(&mut state);
+                        continue;
+                    }
+                    KeyCode::Char(' ') => {
+                        review::listen(&mut state);
+                        continue;
+                    }
+                    KeyCode::Char('t') if state.own_take => {
+                        if let Err(e) = review::trim(&mut state) {
+                            state.notice = e.to_string();
+                        }
+                        continue;
+                    }
+                    KeyCode::F(10) if state.own_take => {
+                        review::discard(&mut state);
+                        state.pending_key = Some(KeyCode::F(10));
+                        continue;
+                    }
+                    KeyCode::Enter => {}
+                    KeyCode::Char('c' | 'r') if key.modifiers.contains(KeyModifiers::CONTROL) => {}
+                    _ => continue,
+                }
+            }
+        }
+        // Space, with nothing typed: hold to talk, let go to review; a single tap starts and
         // another tap stops. Terminals do not say when a key is released, but a held key
         // repeats, so a run of Spaces is a hold and its end is the release.
         // (On the playground the chat's typing is not on screen, so it does not count.)
@@ -1573,6 +1790,7 @@ fn terminal(
             && key.modifiers.is_empty()
             && !live_active(&state)
             && (state.input.is_empty() || state.play.view)
+            && !state.busy
         {
             let now = std::time::Instant::now();
             let busy = if state.play.view {
@@ -1603,6 +1821,49 @@ fn terminal(
             }
             continue;
         }
+        if typed
+            && !state.play.view
+            && !state.pair_view
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('c' | 'x'))
+        {
+            let range = state.editor.selection(&state.input);
+            if !range.is_empty() {
+                let selected = state.input[range].to_string();
+                copy_text(&mut state, &selected, &tx);
+                if key.code == KeyCode::Char('x') && state.notice == "Copied." {
+                    state.editor.insert(&mut state.input, "");
+                }
+                continue;
+            }
+        }
+        if key.code == KeyCode::F(9) && state.attachment.is_none() && state.correction.is_none() {
+            reader::toggle(&mut state, demo);
+            continue;
+        }
+        if typed
+            && let Some(reader) = state.live.as_mut().and_then(|l| l.reader.as_mut())
+            && reader.navigate(key.code)
+        {
+            continue;
+        }
+        if typed
+            && !state.play.view
+            && (recording(&state) || live_active(&state))
+            && !matches!(key.code, KeyCode::Esc | KeyCode::F(10) | KeyCode::F(11))
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            continue;
+        }
+        if typed
+            && !state.play.view
+            && !state.pair_view
+            && !(key.code == KeyCode::End
+                && (key.modifiers.contains(KeyModifiers::CONTROL) || state.input.is_empty()))
+            && state.editor.key(&mut state.input, key)
+        {
+            continue;
+        }
         match key.code {
             KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if state.busy
@@ -1614,9 +1875,11 @@ fn terminal(
                     state.notice = "Finish the recording first, then refresh.".into();
                     continue;
                 }
+                store.save(&state)?;
                 match Resume::capture(&state).save() {
                     Ok(path) => {
                         return Ok(Exit {
+                            used_local: local_checks.is_none(),
                             refresh: Some(path),
                         });
                     }
@@ -1625,7 +1888,6 @@ fn terminal(
             }
             KeyCode::Char('l')
                 if key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !state.chat
                     && !state.play.view
                     && !state.pair_view =>
             {
@@ -1633,37 +1895,73 @@ fn terminal(
             }
             KeyCode::F(11) => toggle_live(&mut state, demo),
             KeyCode::Esc if live_active(&state) => stop_live(&mut state),
+            KeyCode::Esc if typed && recording(&state) && !state.play.view => {
+                state.demo_rec = None;
+                state.recording = None;
+                state.recording_path = None;
+                state.notice = "Recording cancelled".into();
+            }
+            KeyCode::Esc if typed && state.voice_play.is_some() => {
+                state.voice_play = None;
+                state.playback = None;
+            }
+            KeyCode::Esc if typed => state.history.offset = 0,
             KeyCode::Esc => break,
+            KeyCode::PageUp | KeyCode::PageDown if !state.play.view => {
+                state.history.page(key.code == KeyCode::PageUp);
+            }
+            KeyCode::End
+                if key.modifiers.contains(KeyModifiers::CONTROL) || state.input.is_empty() =>
+            {
+                state.history.offset = 0
+            }
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
             KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 paste_clipboard(&mut state);
             }
-            KeyCode::Enter if !state.busy && !state.input.trim().is_empty() => {
+            KeyCode::Enter
+                if !state.busy
+                    && !recording(&state)
+                    && !live_active(&state)
+                    && (state.attachment.is_some() || !state.input.trim().is_empty()) =>
+            {
+                state.history.offset = 0;
+                if !state.chat
+                    && (state.hub.hosted
+                        || (state.hub.enabled
+                            && state.hub.is_private()
+                            && state.attachment.is_some()))
+                {
+                    hub::submit(&mut state, None);
+                    continue;
+                }
                 let text = state.input.trim().to_owned();
-                if Path::new(&text).is_file() {
-                    // An audio file: shown as a voice note, and sent.
-                    state.voices.insert(
-                        state.plain_log.len(),
-                        Voice {
-                            path: PathBuf::from(&text),
-                            seconds: 0.0,
-                            peaks: Vec::new(),
-                        },
-                    );
+                let owned = state.own_take;
+                if let Some(voice) = review::take(&mut state) {
+                    let path = voice.path.clone();
+                    if !path.is_file() {
+                        state.notice = "Attachment is no longer available.".into();
+                        continue;
+                    }
+                    state.voices.insert(state.plain_log.len(), voice);
                     state.plain_log.push((true, String::new()));
-                    state.input.clear();
                     jobs.send(if state.chat {
                         Job::Chat {
                             log: state.plain_log.clone(),
-                            audio: Some(PathBuf::from(text)),
+                            audio: Some(path),
                         }
                     } else {
-                        Job::Transcribe(PathBuf::from(text))
+                        stream::Pending::start(&mut state, path, owned)
                     })?;
                     state.busy = true;
+                } else if Path::new(&text).is_file() {
+                    state.attachment = Some(text.into());
+                    state.input.clear();
+                    state.editor = Default::default();
                 } else if state.chat && !demo {
                     state.plain_log.push((true, text));
                     state.input.clear();
+                    state.editor = Default::default();
                     jobs.send(Job::Chat {
                         log: state.plain_log.clone(),
                         audio: None,
@@ -1672,9 +1970,14 @@ fn terminal(
                 } else if demo {
                     state.plain_log.push((true, text));
                     state.input.clear();
+                    state.editor = Default::default();
                     demo_reply(&mut state, tx.clone());
                 } else {
-                    state.notice = "That is not an audio file.".into();
+                    if state.hub.enabled {
+                        hub::translate_local(&mut state)
+                    } else {
+                        state.notice = "That is not an audio file.".into();
+                    }
                 }
             }
             KeyCode::F(10) if live_active(&state) => {}
@@ -1711,309 +2014,23 @@ fn terminal(
                 state.recording = Some(crate::audio::Recorder::start_now());
                 state.recording_path = Some(path);
             }
-            KeyCode::Backspace => {
-                state.input.pop();
-            }
-            KeyCode::Char(c)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && state.input.chars().count() < 16000 =>
-            {
-                state.input.push(c);
-            }
             _ => {}
         }
     }
-    Ok(Exit { refresh: None })
+    store.save(&state)?;
+    Ok(Exit {
+        used_local: local_checks.is_none(),
+        refresh: None,
+    })
 }
-/// What a click does. Most act at once; the rest come back as the key that does the same.
-fn click(
-    state: &mut Screen,
-    action: Click,
-    tx: &mpsc::UnboundedSender<Update>,
-    compute_actions: &mpsc::UnboundedSender<bool>,
-    pair_actions: &mpsc::UnboundedSender<bool>,
-    play_jobs: &mpsc::UnboundedSender<playground::Job>,
-) -> Result<Option<KeyEvent>> {
-    let code = match action {
-        Click::Key(code) => code,
-        Click::Play(action) => {
-            let was = state.play.view;
-            let done = playground::click(state, action, play_jobs);
-            // The Contribute button says where it took you.
-            if action == PlayClick::Toggle && state.play.view != was && state.notice.is_empty() {
-                state.notice = if state.play.view {
-                    "Contribute: say a few things and fix the words."
-                } else if state.chat {
-                    "Back to the chat."
-                } else {
-                    "Back to transcribing."
-                }
-                .into();
-            }
-            return done;
-        }
-        Click::Pair => {
-            // The chip opens the view, and closes it again.
-            state.pair_view = !state.pair_view;
-            if state.pair_view && !paired(state) && !state.pair_busy {
-                pair_actions.send(true)?;
-                state.pair_busy = true;
-            }
-            return Ok(None);
-        }
-        Click::PairBack => {
-            state.pair_view = false;
-            return Ok(None);
-        }
-        Click::Unpair => {
-            if !state.pair_busy {
-                pair_actions.send(false)?;
-                state.pair_busy = true;
-            }
-            state.pair_view = false;
-            return Ok(None);
-        }
-        Click::Record => KeyCode::F(10),
-        Click::Live => KeyCode::F(11),
-        Click::Compute => {
-            if let Some(gpu) = switch_compute(state) {
-                compute_actions.send(gpu)?;
-                state.notice = if gpu {
-                    "Now running on the graphics card."
-                } else {
-                    "Now running on the processor."
-                }
-                .into();
-            }
-            return Ok(None);
-        }
-        Click::Attach => {
-            pick_file(tx.clone());
-            return Ok(None);
-        }
-        Click::VoiceToggle(index) => {
-            voice_toggle(state, index);
-            return Ok(None);
-        }
-        Click::VoiceSeek(index, permille) => {
-            voice_seek(state, index, permille);
-            return Ok(None);
-        }
-        Click::CopyAt(index) => {
-            if let Some((_, text)) = state.plain_log.get(index).cloned() {
-                copy_text(state, &text, tx);
-                state.copied = Some((index, std::time::Instant::now()));
-            }
-            return Ok(None);
-        }
-        Click::UpdateApp => {
-            state.upgrading = true;
-            state.notice = "Downloading the new version…".into();
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let text = match crate::update::update() {
-                    Ok(Some(v)) => format!("Updated to {v}. Click Refresh to start it."),
-                    Ok(None) => "Already up to date.".into(),
-                    Err(e) => crate::model::plain_error(&e),
-                };
-                let _ = tx.send(Update::Upgrade(text, true));
-            });
-            state.app_update = None;
-            return Ok(None);
-        }
-        Click::UpdateModel
-            if state.model_update.as_deref() == Some("first")
-                && state.catalog.first().is_some_and(|m| !m.installed) =>
-        {
-            state.model_card = Some(0);
-            return Ok(None);
-        }
-        Click::UpdateModel => {
-            state.upgrading = true;
-            let tx = tx.clone();
-            let label = state.model_update.take();
-            std::thread::spawn(move || {
-                let mut last = 101;
-                let result = crate::model::pull_updates(
-                    &crate::paths::models(),
-                    &mut |name, done, total| {
-                        let pct = done * 100 / total.max(1);
-                        if pct != last {
-                            last = pct;
-                            let _ = tx.send(Update::Upgrade(
-                                format!("Downloading {name}: {pct}%"),
-                                false,
-                            ));
-                        }
-                    },
-                );
-                let text = match result {
-                    Ok(v) => format!("Model {v} is installed and active."),
-                    Err(e) => {
-                        let _ = tx.send(Update::Again(label));
-                        crate::model::plain_error(&e)
-                    }
-                };
-                let _ = tx.send(Update::Upgrade(text, true));
-            });
-            return Ok(None);
-        }
-        Click::Mode if !state.chat && chat_missing(state) => {
-            // Chat is not here yet: ask before downloading it.
-            match state.chat_size {
-                Some(_) => state.chat_card = true,
-                None => {
-                    state.notice =
-                        "Chat cannot be downloaded right now; check the connection.".into()
-                }
-            }
-            return Ok(None);
-        }
-        Click::GetChat => {
-            state.chat_card = false;
-            state.upgrading = true;
-            state.progress = Some(("chat".into(), 0, state.chat_size.unwrap_or(0)));
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let result = crate::chat::pull(&mut |done, total| {
-                    let _ = tx.send(Update::Progress("chat".into(), done, total));
-                });
-                let text = match result {
-                    Ok(()) => {
-                        let _ = tx.send(Update::ChatReady);
-                        "Chat is ready: talk or type, and it answers in Yiddish.".to_owned()
-                    }
-                    Err(e) => crate::model::plain_error(&e),
-                };
-                let _ = tx.send(Update::Upgrade(text, true));
-            });
-            return Ok(None);
-        }
-        Click::Mode => {
-            switch_mode(state);
-            state.notice = if state.chat {
-                "Chat: talk or type, and it answers."
-            } else {
-                "Transcribe: it writes down what you say."
-            }
-            .into();
-            return Ok(None);
-        }
-        Click::SwitchModel if !state.catalog.is_empty() => {
-            let root = crate::paths::models();
-            let now = crate::model::current(&root).map(|(v, ..)| v);
-            let at = state
-                .catalog
-                .iter()
-                .position(|m| Some(&m.version) == now.as_ref());
-            let next = at.map_or(0, |i| (i + 1) % state.catalog.len());
-            let pick = state.catalog[next].clone();
-            if pick.installed {
-                match crate::model::use_version(&root, &pick.version) {
-                    Ok(()) => {
-                        state.notice = format!("Now using our {}-based model.", pick.label);
-                        state.model_switch = model_switch_label(&state.catalog);
-                    }
-                    Err(e) => state.notice = crate::model::plain_error(&e),
-                }
-            } else {
-                state.model_card = Some(next);
-            }
-            return Ok(None);
-        }
-        Click::ModelNotNow => {
-            state.model_card = None;
-            state.chat_card = false;
-            return Ok(None);
-        }
-        Click::GetModel(index) => {
-            state.model_card = None;
-            let Some(pick) = state.catalog.get(index).cloned() else {
-                return Ok(None);
-            };
-            state.upgrading = true;
-            let what = format!("our {}-based model", pick.label);
-            state.progress = Some((what.clone(), 0, pick.size));
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let root = crate::paths::models();
-                // The download goes file by file; the bar shows the whole model.
-                let (mut base, mut file, mut last) = (0u64, String::new(), (0u64, 0u64));
-                let result =
-                    crate::model::pull_one(&root, &pick.version, &mut |name, done, total| {
-                        if name != file {
-                            base += last.1;
-                            file = name.to_owned();
-                        }
-                        last = (done, total);
-                        let _ = tx.send(Update::Progress(what.clone(), base + done, pick.size));
-                    });
-                let text = match result {
-                    Ok(_) => format!("Now using our {}-based model.", pick.label),
-                    Err(e) => crate::model::plain_error(&e),
-                };
-                let _ = tx.send(Update::Catalog(crate::model::catalog(&root)));
-                let _ = tx.send(Update::Upgrade(text, true));
-            });
-            return Ok(None);
-        }
-        Click::SwitchModel => {
-            match crate::model::switch_next(&crate::paths::models()) {
-                Ok((_, label)) => {
-                    state.notice = format!("Now using our {label}-based model.");
-                    state.model_switch = model_switch_label(&state.catalog);
-                }
-                Err(e) => state.notice = crate::model::plain_error(&e),
-            }
-            return Ok(None);
-        }
-        Click::GetFont => {
-            state.upgrading = true;
-            state.font_offer = false;
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let mut last = 101;
-                let result = crate::font::install(&mut |done, total| {
-                    let pct = done * 100 / total.max(1);
-                    if pct != last {
-                        last = pct;
-                        let _ =
-                            tx.send(Update::Upgrade(format!("Getting the font: {pct}%"), false));
-                    }
-                });
-                // The buttons follow the new font from the next frame.
-                NERD.store(0, std::sync::atomic::Ordering::Relaxed);
-                let text = match result {
-                    Ok(()) => "The font is in place.".to_owned(),
-                    Err(e) => {
-                        let _ = tx.send(Update::Again(None));
-                        crate::model::plain_error(&e)
-                    }
-                };
-                let _ = tx.send(Update::Upgrade(text, true));
-            });
-            return Ok(None);
-        }
-    };
-    Ok(Some(KeyEvent::new(
-        code,
-        if matches!(code, KeyCode::Char('r')) {
-            KeyModifiers::CONTROL
-        } else {
-            KeyModifiers::NONE
-        },
-    )))
-}
-/// While the screen is ours, anything a library prints to stderr would be drawn over it.
-/// A failed request as the regular app says it: what went wrong in a few words, without
-/// the status code in front, and short enough for a phone's width.
+/// Shorten service errors for narrow terminals.
 fn plain_alert(error: &str) -> String {
     let said = match error.strip_prefix("HTTP ") {
         Some(rest) => rest.split_once(": ").map_or(rest, |(_, said)| said),
         None => error,
     };
     if said.starts_with("No Transcribe model yet") {
-        "No model yet: click the arrow at the top first.".into()
+        "Open Commands and choose Download model.".into()
     } else if said.starts_with("Model endpoint could not be reached")
         || said.starts_with("Translation worker is unreachable")
     {

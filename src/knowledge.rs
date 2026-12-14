@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+pub use three_yiddish_client::score::normalize;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -11,19 +11,6 @@ pub struct Entry {
     pub scope: String,
     pub source: String,
     pub review_status: String,
-}
-pub fn normalize(text: &str) -> String {
-    text.nfkd()
-        .filter(|c| !is_combining_mark(*c))
-        .collect::<String>()
-        .to_lowercase()
-        .replace('װ', "וו")
-        .replace('ײ', "יי")
-        .replace('ױ', "וי")
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 pub fn load(path: &str) -> Result<Vec<Entry>> {
     let entries: Vec<Entry> =

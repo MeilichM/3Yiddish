@@ -1,4 +1,5 @@
 mod chat;
+pub(crate) mod progress;
 mod speech;
 
 pub(crate) use chat::has_yiddish_script;
@@ -287,14 +288,20 @@ pub fn router(app: App) -> Router {
             "knowledge_entries":app.entries.len(),"model_fetching":"explicit-hf-helper","inference":"local-only"
         }))}))
         .route("/v1/compute",post(|State(app):State<App>,Json(input):Json<ComputeRequest>|async move {app.set_compute(&input.mode).map(Json)}))
-        .route("/v1/chat/completions",post(|State(app):State<App>,Json(input):Json<ChatRequest>|async move {app.chat(input).await.map(Json)}))
+        .route("/v1/chat/completions",post(|State(app):State<App>,headers:axum::http::HeaderMap,Json(input):Json<ChatRequest>|async move {
+            if progress::requested(&headers){return Ok(progress::response(|tx|async move{app.chat_progress(input,Some(tx)).await}));}
+            app.chat(input).await.map(|v|Json(v).into_response())
+        }))
         .route("/v1/audio/speech",post(|State(app):State<App>,Json(input):Json<SpeechRequest>|async move {app.speak(input).await}))
         .route("/v1/translate",post(|State(app):State<App>,Json(input):Json<TranslationRequest>|async move {app.translate(&input.text,&input.direction).await.map(Json)}))
         .route("/v1/knowledge/search",get(|State(app):State<App>,Query(query):Query<Search>|async move {validate_text(&query.q)?; Ok::<_,Error>(Json(knowledge::search(&app.entries,&query.q)))}))
         .route(
             "/v1/audio/transcriptions",
-            post(|State(app): State<App>, form: Multipart| async move {
+            post(|State(app): State<App>, headers:axum::http::HeaderMap, form: Multipart| async move {
                 let (bytes, _, response_format) = audio(form).await?;
+                if progress::requested(&headers) && response_format!="text" {
+                    return Ok(progress::response(|tx|async move{app.transcribe_progress(bytes,Some(tx)).await}));
+                }
                 let val = app.transcribe(bytes).await?;
                 if response_format == "text" {
                     let text = val["text"].as_str().unwrap_or_default().to_owned();

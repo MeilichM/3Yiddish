@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Center the 11 by 7 pixel mark inside the 66dp safe circle. -->
+    <group android:translateX="0.5" android:translateY="0.5">
+        <path android:fillColor="#FFF57697"
+            android:pathData="M26,36h20v5h-20z M46,41h5v10h-5z M31,51h15v5h-15z M46,56h5v10h-5z M26,66h20v5h-20z"/>
+        <path android:fillColor="#FF85A7FA"
+            android:pathData="M56,36h5v10h-5z M76,36h5v10h-5z M61,46h5v5h-5z M71,46h5v5h-5z M66,51h5v20h-5z"/>
+    </group>
+</vector>

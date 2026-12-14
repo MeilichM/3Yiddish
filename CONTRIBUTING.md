@@ -7,7 +7,8 @@
 - **Models** are trained elsewhere; Frontier 7B GGUF weights live on Hugging Face
   (`TripleU613/3Yiddish-Frontier-7B`) and are referenced by `models/latest.json`
   (`model-latest` on GitHub). Older Whisper candidates used the *Promote model* workflow.
-- **Releases:** bump `version` in `Cargo.toml`, tag `vX.Y.Z`, push the tag. The *Release*
-  workflow builds every platform and publishes the binaries and installers.
+- **Releases** require a version bump and manual dispatch on the matching tag.
+  CLI releases use `vX.Y.Z`. Android signing uses `app-vX.Y.Z` and produces an
+  encrypted artifact for review. See [client CI](docs/client-ci.md).
 
-By contributing you agree your contribution is licensed under CC BY-NC-SA 4.0.
+By contributing code you agree to license it under [PolyForm Noncommercial 1.0.0](LICENSE), unless the component specifies a separate license.

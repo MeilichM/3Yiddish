@@ -1,12 +1,10 @@
-# Tag vX.Y.Z → one raw binary per platform + SHA256SUMS + installers on a GitHub release.
+# Manual run on tag vX.Y.Z → one raw binary per platform + SHA256SUMS + installers on a GitHub release.
 # `3yiddish update` and the installers read exactly these asset names.
 # Windows and Linux x86_64 also get a graphics-card build (`-vulkan`) beside the regular one.
 # A manual run (workflow_dispatch) on a branch builds everything and tries the installers, but
 # publishes nothing: the binaries are kept as run artifacts only.
 name: Release
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,7 +13,12 @@ env:
   VULKAN_SDK_VERSION: 1.4.313.0
   VULKAN_SDK_WINDOWS_SHA256: b643ca8ab4aea5c47b9c4e021a0b33b3a13871bf1d8131e162a9e48c257c4694
 jobs:
+  version:
+    uses: ./.github/workflows/version.yml
+    with:
+      scope: release
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:

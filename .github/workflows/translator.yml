@@ -1,15 +1,18 @@
 # Builds chat's translator program (workers/translation) for every computer the app runs on.
-# Runs on a push to the `translator-build` branch or by hand; the files are kept as run
+# Runs by hand; the files are kept as run
 # artifacts, and a maintainer publishes them with chat's list (chat.json) under model-latest.
 name: Translator
 on:
-  push:
-    branches: [translator-build]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  version:
+    uses: ./.github/workflows/version.yml
+    with:
+      scope: translator
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:

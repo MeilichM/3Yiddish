@@ -323,6 +323,13 @@ impl Engine {
 
     /// 16 kHz mono samples in, Yiddish text out.
     pub fn transcribe(&self, pcm: &[f32]) -> Result<String> {
+        self.transcribe_progress(pcm, |_| {})
+    }
+    pub(crate) fn transcribe_progress(
+        &self,
+        pcm: &[f32],
+        preview: impl Fn(&str),
+    ) -> Result<String> {
         // A silent room: either model would write a made-up sentence for it.
         if !loud_enough(pcm) {
             return Ok(String::new());
@@ -339,7 +346,7 @@ impl Engine {
             }
         }
         let text = match &self.kind {
-            Kind::Whisper(w) => w.transcribe(pcm),
+            Kind::Whisper(w) => w.transcribe(pcm, &preview),
             #[cfg(feature = "omni")]
             Kind::Omni(o) => o.transcribe(pcm),
             Kind::Frontier(f) => f.transcribe(pcm),
@@ -450,18 +457,18 @@ impl Whisper {
         }
     }
 
-    fn transcribe(&self, pcm: &[f32]) -> Result<String> {
+    fn transcribe(&self, pcm: &[f32], preview: &impl Fn(&str)) -> Result<String> {
         let mut loaded = self
             .loaded
             .lock()
             .map_err(|_| anyhow::anyhow!("Transcribe engine poisoned"))?;
-        let result = self.run(&loaded.ctx, pcm);
+        let result = self.run(&loaded.ctx, pcm, preview);
         match result {
             Err(e) if loaded.unproven_gpu => {
                 // Blame the GPU only when the CPU manages the same audio; otherwise the
                 // audio or the model is the problem and the GPU engine stays.
                 let cpu = context(&self.model, false)?;
-                let text = self.run(&cpu, pcm)?;
+                let text = self.run(&cpu, pcm, preview)?;
                 report_gpu_failure(&e);
                 loaded.ctx = cpu;
                 loaded.unproven_gpu = false;
@@ -475,7 +482,7 @@ impl Whisper {
         }
     }
 
-    fn run(&self, ctx: &WhisperContext, pcm: &[f32]) -> Result<String> {
+    fn run(&self, ctx: &WhisperContext, pcm: &[f32], preview: &impl Fn(&str)) -> Result<String> {
         let mut state = ctx.create_state()?;
         let beam = std::env::var("THREE_YIDDISH_BEAM")
             .ok()
@@ -517,6 +524,9 @@ impl Whisper {
                 let t = s.to_str_lossy()?.trim().to_owned();
                 if !t.is_empty() {
                     text.push(t);
+                    if i + 1 < state.full_n_segments() {
+                        preview(&text.join(" "));
+                    }
                 }
             }
         }

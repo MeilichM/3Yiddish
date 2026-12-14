@@ -1,41 +1,62 @@
-<p align="center"><img src="assets/readme/logo.png" alt="3Yiddish" width="392"></p>
+<p align="center"><img src="assets/readme/logo.png" alt="3Yiddish" width="344"></p>
 
-# 3Yiddish
+<h3 align="center">Speak Yiddish. Get it in writing.</h3>
 
-**You talk Yiddish. It types Yiddish.** On your own computer, for free, no account,
-no cloud, no nonsense. Yes, it knows loshn koydesh. Mostly. It's learning. Be nice.
+<p align="center">
+  <a href="#get-started">Get started</a> ·
+  <a href="#use-it">Shortcuts</a> ·
+  <a href="BENCHMARK.md">Benchmarks</a> ·
+  <a href="docs/client-parity.md">Client support</a>
+</p>
 
-**[How good is it? See the benchmark.](BENCHMARK.md)**
+Record a conversation, transcribe a shiur, or follow along with live captions.
+Tap a word to replay it when timing is available. Correct the text and export
+a transcript or subtitles.
 
-![The app: you talk, Yiddish appears](assets/readme/chat.png)
+<p align="center">
+  <img src="assets/readme/desktop.png" width="840" alt="3Yiddish desktop with two voice notes and their Yiddish transcripts"><br>
+  <sub>Desktop app · Sample conversation with synthetic audio</sub>
+</p>
 
-## Get it (one line, we promise)
+## Get started
 
-**Linux / Mac:** open a terminal, paste, hit Enter:
+| Choose | What you need |
+| --- | --- |
+| **Hosted** | Sign in with JTech Forums and use credits. Availability depends on the hosted service. |
+| **On-device** | A configured local engine and compatible model. Live Captions and Live Reader run locally. |
+
+### Desktop and Android
+
+The native app is in private testing. For a desktop development build, follow
+[the source setup](docs/client-ci.md), then build the app and matching CLI together.
+
+```sh
+python3 apps/build_desktop.py
+```
+
+The script prints the output location. Keep the companion beside the app.
+For Android development, see the [APK build and device checks](docs/client-parity.md#build-locally).
+Public AppImage, MSI, PKG and APK links appear on the site only for approved packages.
+Frontier v3 — MameLoshn weights are private.
+
+### Terminal
+
+These commands install the **standalone CLI** from the latest accessible CLI release.
+If the repository or assets are private, use the source build above.
+
+**Linux, macOS or Termux**
 
 ```sh
 curl -fsSL https://github.com/TripleU613/3Yiddish/releases/latest/download/install.sh | sh
 ```
 
-**Windows:** open PowerShell, paste, hit Enter:
+**Windows PowerShell**
 
 ```powershell
 irm https://github.com/TripleU613/3Yiddish/releases/latest/download/install.ps1 | iex
 ```
 
-That's it. It installs in seconds. The first time you open it, it asks whether to
-download our **Frontier 7B** speech model (about `5.5 GB`, one file, zero Python; ~`6–8 GB`
-free RAM or VRAM recommended) and shows the download as it goes. Updating from an older
-version automatically switches to Frontier 7B and cleans up the retired Whisper/Omnilingual
-models.
-
-Got a graphics card? The installer gives you the GPU build (Vulkan on Linux/Windows, Metal on
-Mac), which runs more than `2×` faster than real time on GPU and falls back cleanly to CPU when
-needed. A little GPU/CPU button on top shows which one is running; click it to switch.
-On an Android phone it works inside Termux too. It needs the Termux:API app (from the same
-place you got Termux) for the microphone, and the installer tells you if it is missing. Tap
-the **arrow** at the top once so the Yiddish letters are drawn properly; Termux's own font stretches
-them. (To undo: `rm ~/.termux/font.ttf; termux-reload-settings`.)
+[Inspect the shell installer](install/install.sh) · [Inspect the PowerShell installer](install/install.ps1)
 
 ## Use it
 
@@ -43,20 +64,24 @@ them. (To undo: `rm ~/.termux/font.ttf; termux-reload-settings`.)
 3yiddish
 ```
 
-Click the mic. Say something. Click stop. Watch the Yiddish appear, then click it to copy.
-Hold **Space** to talk and let go to send, or toggle **Live** mode for continuous hands-free
-transcription. Your recording stays in the chat as a voice note, so you can play yourself back.
-
+Click the mic, say something, then click stop. You can also hold **Space** and release it to review the take. Press **Space** to listen, **T** to trim silence at the edges, **F10** to record again, **Esc** to discard, or **Enter** to send. **F11** toggles continuous live transcription.
 
 ![Recording: the bar is your voice](assets/readme/recording.png)
 
-Got a recording already? Click **+**, drag the file in, or paste it with Ctrl+V.
+To transcribe an existing recording, click **+**, press **Ctrl+O**, drop the file in, or paste its path. Check the filename and press **Enter** to send. Removing an attachment leaves the original file alone.
 
-Rather stay in the terminal?
+Press **Ctrl+K** or **/** in an empty composer for commands or **Ctrl+F** to search saved sessions. [See the keyboard, correction, playback and export guide](docs/TUI.md).
+
+### From a shell
 
 ```sh
-3yiddish transcribe shiur.mp3
+3yiddish login
+3yiddish credits
+3yiddish transcribe --hosted shiur.mp3
 ```
+
+The last command sends audio for paid processing. With a local model configured,
+use `3yiddish transcribe shiur.mp3` instead.
 
 Need to inspect, swap, or quantize local models? Use `3yiddish model list`, `3yiddish model use`,
 `3yiddish model install`, and `3yiddish model quantize`.
@@ -66,59 +91,33 @@ Need to inspect, swap, or quantize local models? Use `3yiddish model list`, `3yi
 is. Pick another key with `3yiddish dictate --key CapsLock`. On Linux, add a keyboard shortcut in
 your desktop settings; `3yiddish dictate` prints the exact line to paste.
 
-**Talk to it (chat).** Click the speech bubble at the top. The first time, it asks whether to
-download chat (about 6.4 GB, once). Then talk or type, in Yiddish or English, and it answers
-in Yiddish. It runs on your computer like everything else: a thinking model (Gemma, by Google)
-answers, and our own translator, trained on heimish Yiddish, turns it into the Yiddish people
-actually write. It is new and it makes mistakes, so don't take its word on halacha. Phones
-don't get chat yet.
+**Local chat** uses a configured chat model. Choose Local chat in the mode menu.
+For a local transcription API, run `3yiddish serve` and use
+`http://127.0.0.1:8793/v1/audio/transcriptions`.
 
-**Local API & Android Keyboards:**
-- Run `3yiddish serve` and point any OpenAI-compatible transcription tool at
-  `http://127.0.0.1:8793/v1/audio/transcriptions` (accepts `WAV`, `MP3`, `FLAC`, `OGG/Opus`, `WebM`, and `M4A`).
-- To use full **Frontier 7B** voice typing from your Android phone inside open-source OpenAI-endpoint
-  voice keyboards (**Whisper To Input**, **BabbleScribe**, etc.) over Tailscale or local Wi-Fi:
-  ```sh
-  THREE_YIDDISH_API_TOKEN=your-24-plus-char-secret 3yiddish serve --listen 0.0.0.0:8793
-  ```
-  Then point the keyboard at `http://<your-computer-ip>:8793/v1/audio/transcriptions` with that bearer token. (FUTO Keyboard only supports offline small Whisper `.bin` files.)
+## Updates
 
-## Updates? Automatic-ish
+- **App** — Open **Settings → App updates**. Check manually or enable background
+  downloads. Review the verified package before installing.
+- **Terminal** — Run `3yiddish update` for the CLI or `3yiddish update --app`
+  to check the full app package. [See the update flow](docs/client-parity.md#native-app-updates).
+- **Local models** — Use `3yiddish model rollback` to restore a previous model.
 
-When there's a new version or a smarter model, the Refresh button turns into an arrow. Click it. Done.
-Every model is run on our test before it ships, and the numbers go in the
-[benchmark](BENCHMARK.md), good or bad.
-Don't like the new one? `3yiddish model rollback`.
+## Contribute
 
-## Help it get better
+Choose **Contribute** to correct a short benchmark clip or submit a ZIP for
+review. A submission is pending until reviewed. Check credit history for rewards.
 
-Want to help? Click the heart at the top. Say a few things in your own words, fix the words the
-app got wrong, and press **Send**. No account, no setup; any name will do. Real voices with
-real corrections are how the test gets honest and the model gets better.
+## Privacy
 
-![Contribute: fix the words it got wrong](assets/readme/review.png)
+Hosted transcription sends your input to the hosted service. Use on-device processing
+to keep inference local. Review diagnostics and model sharing separately in Hosted privacy.
+Private Note controls retention and sharing. It does not turn a hosted request into local inference.
 
-## Is my stuff private?
+- Sessions, drafts and audio references are saved locally in `state/sessions/`. Live recording files and exports are separate. [See local storage details](docs/TUI.md#local-storage).
 
-Yes. It all runs on your computer, and your voice stays there unless you say otherwise:
+## License and development
 
-- The first time you open the app it asks whether to share what you transcribe. The
-  answer is **No** unless you pick Yes.
-- **Contribute** (the heart) tells you what it sends before you accept, and accepting it turns
-  sharing on too.
-- Changed your mind? Click the heart, then **Sharing is on**, or run `3yiddish share off`. That
-  also deletes anything still waiting to be sent.
+First-party code uses [PolyForm Noncommercial 1.0.0](LICENSE). Contact Usher before commercial use. Models, datasets and separately licensed components have their own terms. See [NOTICE](NOTICE).
 
-Shared recordings go with their text and a few technical facts (versions, GPU or CPU,
-timings, errors). No name and no computer id. They are kept privately and used to test,
-and maybe later to improve, Yiddish speech to text.
-
-If you never say yes, the only thing it asks the internet is "got any updates?"
-
-## Rules (the short version)
-
-[CC BY-NC-SA 4.0](LICENSE): use it, share it, change it, have fun.
-**Don't sell it.** Ever. And anything you make from it stays just as free.
-Credits for the giants whose shoulders we stand on: [NOTICE](NOTICE).
-
-Want to hack on it? [CONTRIBUTING.md](CONTRIBUTING.md) has the grown-up instructions.
+[License](LICENSE) · [Third-party notices](NOTICE) · [Contributing](CONTRIBUTING.md) · [Website](web/README.md)

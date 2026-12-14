@@ -47,6 +47,7 @@ pub(super) enum LivePace {
 }
 
 pub(super) struct LiveSession {
+    pub(super) reader: Option<super::reader::Reader>,
     pub(super) generation: u64,
     pub(super) started: Instant,
     pub(super) demo: bool,
@@ -93,6 +94,7 @@ impl LiveSession {
     ) -> Self {
         let now = Instant::now();
         Self {
+            reader: None,
             generation,
             started: now,
             demo,
@@ -130,7 +132,8 @@ impl LiveSession {
     pub(super) fn status_label(&self) -> &'static str {
         match self.pace {
             LivePace::KeepingUp => "● Live",
-            LivePace::Lagging | LivePace::Skipping => "● Live (lag)",
+            LivePace::Lagging => "● Live · delayed",
+            LivePace::Skipping => "● Live · audio skipped",
         }
     }
 
@@ -360,21 +363,6 @@ impl LiveSession {
         append_words(&mut self.committed, &draft);
     }
 
-    /// Honest warning banner when this PC cannot keep up live (returns `None` when keeping up).
-    pub(super) fn lag_banner(&self) -> Option<(&'static str, &'static str)> {
-        match self.pace {
-            LivePace::KeepingUp => None,
-            LivePace::Lagging => Some((
-                "⚠ This PC is falling behind live (same full accuracy, just delayed) — use Space/mic for long talks.",
-                "⚠ PC falling behind live (delayed) — use Space/mic",
-            )),
-            LivePace::Skipping => Some((
-                "⚠ This PC is too slow to keep up live (some audio skipped) — use Space/mic so nothing gets missed.",
-                "⚠ PC too slow for live (audio skipped) — use Space/mic",
-            )),
-        }
-    }
-
     /// Honest one-time notice shown after stopping Live mode, ONLY if queued audio had to be skipped.
     pub(super) fn stop_notice(&self) -> Option<&'static str> {
         if self.dropped_chunks > 0 {
@@ -463,7 +451,7 @@ mod tests {
         live.push_pcm(&silence(RATE));
         assert!(live.take_next_chunk().is_none());
         assert_eq!(live.pace, LivePace::KeepingUp);
-        assert!(live.lag_banner().is_none());
+        assert_eq!(live.status_label(), "● Live");
     }
 
     #[test]
@@ -566,7 +554,7 @@ mod tests {
             live.record_result(LiveChunkKind::Final { utt_id: i }, "טעסט", 2000, 400, false);
         }
         assert_eq!(live.pace, LivePace::KeepingUp);
-        assert!(live.lag_banner().is_none());
+        assert_eq!(live.status_label(), "● Live");
         assert!(live.stop_notice().is_none());
     }
 
@@ -576,8 +564,7 @@ mod tests {
         live.in_flight = true;
         live.record_result(LiveChunkKind::Final { utt_id: 1 }, "א", 2000, 2700, false);
         assert_eq!(live.pace, LivePace::Lagging);
-        let (wide, narrow) = live.lag_banner().expect("lag warning shown");
-        assert!(wide.contains("same full accuracy") && narrow.contains("delayed"));
+        assert!(live.status_label().contains("delayed"));
         assert!(live.stop_notice().is_none());
 
         live.in_flight = true;
@@ -586,7 +573,7 @@ mod tests {
         live.in_flight = true;
         live.record_result(LiveChunkKind::Final { utt_id: 3 }, "ג", 2000, 800, false);
         assert_eq!(live.pace, LivePace::KeepingUp);
-        assert!(live.lag_banner().is_none());
+        assert_eq!(live.status_label(), "● Live");
     }
 
     #[test]
@@ -599,8 +586,7 @@ mod tests {
         }
         assert_eq!(live.pace, LivePace::Skipping);
         assert!(live.dropped_chunks >= 1);
-        let (wide, narrow) = live.lag_banner().expect("skip warning shown");
-        assert!(wide.contains("some audio skipped") && narrow.contains("audio skipped"));
+        assert!(live.status_label().contains("audio skipped"));
         assert!(
             live.stop_notice()
                 .is_some_and(|msg| msg.contains("audio was skipped"))

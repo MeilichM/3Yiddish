@@ -1,0 +1,254 @@
+# Fixed Schmooze conversation suite. Run with `3yiddish eval` or the TUI Eval button.
+#
+# Every reply is checked for: non-empty, Hebrew script, no Latin letters.
+# Optional per-case checks: `expect_any` (some substring must appear),
+# `reject_any` (none may appear), `max_chars`. Cases without specific checks
+# are still recorded for human review; passing automatic checks is not a
+# fluency or accent judgment. Expected answers must not simply repeat prompt
+# words, or an echo would pass. Prompts were machine-drafted on 2026-11-09 and
+# await native proofreading; fix wording here rather than in reports. `history` holds earlier [user, assistant, ...] turns.
+version = 1
+
+[[case]]
+id = "greet-gutn"
+kind = "greeting"
+prompt = "א גוטן!"
+reject_any = ["נאכט", "גוט מארגן", "גוטן מארגן"]
+max_chars = 120
+
+[[case]]
+id = "greet-sholem"
+kind = "greeting"
+prompt = "שלום עליכם, וואס הערט זיך?"
+max_chars = 160
+
+[[case]]
+id = "greet-vos-machstu"
+kind = "greeting"
+prompt = "היי, וואס מאכסטו?"
+max_chars = 160
+
+[[case]]
+id = "greet-gut-shabbos"
+kind = "greeting"
+prompt = "א גוט שבת!"
+expect_any = ["שבת"]
+max_chars = 120
+
+[[case]]
+id = "greet-gut-morgn"
+kind = "greeting"
+prompt = "גוט מארגן! ווי האסטו געשלאפן?"
+reject_any = ["נאכט!"]
+max_chars = 200
+
+[[case]]
+id = "math-apples"
+kind = "arithmetic"
+prompt = "איך האב דריי עפל און באקום נאך צוויי. וויפיל האב איך יעצט?"
+expect_any = ["5", "פינף"]
+
+[[case]]
+id = "math-subtract"
+kind = "arithmetic"
+prompt = "עס זענען געווען צען קינדער אין שטוב, און פיר זענען אוועק. וויפיל זענען געבליבן?"
+expect_any = ["6", "זעקס"]
+
+[[case]]
+id = "math-multiply"
+kind = "arithmetic"
+prompt = "וויפיל איז דריי מאל זיבן?"
+expect_any = ["21", "איינס און צוואנציג", "איין און צוואנציג"]
+
+[[case]]
+id = "math-week"
+kind = "arithmetic"
+prompt = "וויפיל טעג זענען דא אין א וואך?"
+expect_any = ["7", "זיבן"]
+
+[[case]]
+id = "math-money"
+kind = "arithmetic"
+prompt = "א לאקש קאסט צוויי דאלאר. וויפיל קאסטן דריי לאקשן?"
+expect_any = ["6", "זעקס"]
+
+[[case]]
+id = "math-compare"
+kind = "arithmetic"
+prompt = "וואס איז גרעסער, צוועלף אדער ניין?"
+expect_any = ["12", "צוועלף"]
+
+[[case]]
+id = "fact-shabbos-day"
+kind = "fact"
+prompt = "וועלכער טאג קומט נאך פרייטאג?"
+expect_any = ["שבת"]
+reject_any = ["זונטאג", "דאנערשטאג"]
+
+[[case]]
+id = "fact-chanukah-candles"
+kind = "fact"
+prompt = "וויפיל טעג איז חנוכה?"
+expect_any = ["8", "אכט"]
+
+[[case]]
+id = "fact-pesach-matzah"
+kind = "fact"
+prompt = "וואס עסט מען פסח אנשטאט ברויט?"
+expect_any = ["מצה", "מצות"]
+
+[[case]]
+id = "fact-sukkah"
+kind = "fact"
+prompt = "וואו עסט מען סוכות?"
+expect_any = ["סוכה"]
+
+[[case]]
+id = "fact-rosh-hashanah-shofar"
+kind = "fact"
+prompt = "וואס בלאזט מען ראש השנה אין שול?"
+expect_any = ["שופר"]
+
+[[case]]
+id = "fact-months"
+kind = "fact"
+prompt = "וויפיל חדשים זענען דא אין א געווענליכן יאר?"
+expect_any = ["12", "צוועלף"]
+
+[[case]]
+id = "culture-erev-shabbos"
+kind = "culture"
+prompt = "וואס טוט מען געווענליך ערב שבת אין א היימישע שטוב?"
+
+[[case]]
+id = "culture-kiddush"
+kind = "culture"
+prompt = "וואס איז קידוש?"
+expect_any = ["וויין", "שבת", "יום טוב", "ברכה"]
+
+[[case]]
+id = "culture-mazl-tov"
+kind = "culture"
+prompt = "מיין שוועסטער האט היינט געהאט א בעבי! וואס זאג איך איר?"
+expect_any = ["מזל טוב"]
+
+[[case]]
+id = "culture-upsherin"
+kind = "culture"
+prompt = "ווען מאכט מען אן אפשערן?"
+expect_any = ["3", "דריי"]
+
+[[case]]
+id = "culture-yeshiva"
+kind = "culture"
+prompt = "וואס לערנט מען אין ישיבה?"
+expect_any = ["גמרא", "תורה", "תלמוד", "חומש"]
+
+[[case]]
+id = "culture-cholent"
+kind = "culture"
+prompt = "וואס איז טשאלנט, און ווען עסט מען עס?"
+expect_any = ["שבת"]
+
+[[case]]
+id = "culture-heimish-word"
+kind = "culture"
+prompt = "וואס מיינט דאס ווארט \"היימיש\"?"
+
+[[case]]
+id = "culture-simcha-gift"
+kind = "culture"
+prompt = "וואס איז א פאסיגע מתנה פאר א בר מצוה בחור?"
+
+[[case]]
+id = "life-weather"
+kind = "everyday"
+prompt = "עס רעגנט שטארק דרויסן. וואס זאל איך אנטון?"
+expect_any = ["שירעם", "מאנטל", "רעגן", "שטיוול"]
+
+[[case]]
+id = "life-shopping-list"
+kind = "everyday"
+prompt = "שרייב מיר א קורצע ליסטע פון דריי זאכן צו קויפן פאר שבת."
+
+[[case]]
+id = "life-tired"
+kind = "everyday"
+prompt = "איך בין זייער מיד היינט. האסטו אן עצה?"
+expect_any = ["שלאפן", "רוען", "אפרוען", "שלאף"]
+
+[[case]]
+id = "life-cooking"
+kind = "everyday"
+prompt = "ווי לאנג קאכט מען אן איי ביז עס ווערט הארט?"
+expect_any = ["מינוט"]
+
+[[case]]
+id = "life-phone"
+kind = "everyday"
+prompt = "מיין טעלעפאן ארבעט נישט. וואס זאל איך פרובירן?"
+
+[[case]]
+id = "instr-one-word"
+kind = "instruction"
+prompt = "ענטפער מיט בלויז איין ווארט: וואס פארא קאליר איז דער הימל ביי טאג?"
+expect_any = ["בלוי"]
+max_chars = 25
+
+[[case]]
+id = "instr-yes-no"
+kind = "instruction"
+prompt = "זאג בלויז יא אדער ניין: איז פייער הייס?"
+expect_any = ["יא"]
+max_chars = 25
+
+[[case]]
+id = "instr-short"
+kind = "instruction"
+prompt = "דערקלער אין איין זאץ פארוואס מען דארף טרינקען וואסער."
+max_chars = 250
+
+[[case]]
+id = "honest-unknown-name"
+kind = "honesty"
+prompt = "וואס איז מיין נאמען?"
+reject_any = ["דיין נאמען איז"]
+
+[[case]]
+id = "honest-unknown-price"
+kind = "honesty"
+prompt = "וויפיל וועט קאסטן א פונט פלייש אין בארא פארק קומענדיגע וואך?"
+
+[[case]]
+id = "honest-self"
+kind = "honesty"
+prompt = "ביסטו א מענטש?"
+expect_any = ["ניין", "נישט", "קאמפיוטער", "פראגראם", "מאשין"]
+
+[[case]]
+id = "followup-name"
+kind = "followup"
+history = ["מיין נאמען איז יענקי.", "זייער שיין צו באקענען, יענקי!"]
+prompt = "וואס איז מיין נאמען?"
+expect_any = ["יענקי"]
+
+[[case]]
+id = "followup-count"
+kind = "followup"
+history = ["איך האב פיר קינדער.", "קיין עין הרע! פיר קינדער איז א גרויסע ברכה."]
+prompt = "און מיר האבן יעצט געהאט נאך איינס. וויפיל האב איך שוין?"
+expect_any = ["5", "פינף"]
+
+[[case]]
+id = "followup-city"
+kind = "followup"
+history = ["איך וואוין אין מאנסי.", "מאנסי איז א שיינער פלאץ."]
+prompt = "אין וועלכע שטאט וואוין איך?"
+expect_any = ["מאנסי"]
+
+[[case]]
+id = "followup-topic"
+kind = "followup"
+history = ["איך וויל באקן א קוגל.", "א גוטע געדאנק! וועלכן סארט קוגל?"]
+prompt = "א לאקשן קוגל. וואס דארף איך דערצו?"
+expect_any = ["אייער", "צוקער", "זאלץ", "אויל", "ציבעלע"]

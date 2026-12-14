@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="116" viewBox="0 0 720 116">
+  <!-- The alpha channel carries the relief so Slint can tint it with the OS theme. -->
+  <path opacity=".19" d="M0 43 36 23 53 29 68 17 77 23 105 4 122 20 127 18 158 44 191 33 218 47 231 44 264 61 296 46 323 58 365 40 402 54 427 48 450 51 502 19 525 31 555 21 583 37 620 6 633 15 644 12 680 37 720 19V87H0Z"/>
+  <path opacity=".43" d="M67 31 105 4 122 20 127 18 149 38 126 26 121 29 107 17 112 29 99 18 91 27 90 22ZM471 38 502 19 525 31 502 25 507 33 494 27ZM583 37 620 6 633 15 644 12 680 37 646 21 647 26 627 17 631 25 617 16 606 29 605 23Z"/>
+  <path opacity=".26" d="M0 16 50 44 68 39 118 63 172 52 218 68 261 64 303 76 345 69 368 73 431 57 470 61 504 50 519 54 551 39 608 56 678 27 720 44V87H0Z"/>
+  <path opacity=".45" d="M0 52 64 63 98 74 168 77 207 82 310 87H0ZM720 40 664 62 602 74 542 78 498 84 421 87H720Z"/>
+  <defs><path id="fir" d="M0 0 -4 13 -2 12 -7 22 -4 21 -10 32 -1 31V36H1V31L10 32 4 21 7 22 2 12 4 13Z"/></defs>
+  <g opacity=".76" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <use xlink:href="#fir" transform="translate(9 19) scale(1.9)"/>
+    <use xlink:href="#fir" transform="translate(30 48)"/>
+    <use xlink:href="#fir" transform="translate(48 34) scale(1.4)"/>
+    <use xlink:href="#fir" transform="translate(64 57) scale(.8)"/>
+    <use xlink:href="#fir" transform="translate(78 52) scale(.9)"/>
+    <use xlink:href="#fir" transform="translate(115 66) scale(.5)"/>
+    <use xlink:href="#fir" transform="translate(585 61) scale(.7)"/>
+    <use xlink:href="#fir" transform="translate(600 69) scale(.4)"/>
+    <use xlink:href="#fir" transform="translate(622 57) scale(.8)"/>
+    <use xlink:href="#fir" transform="translate(647 45) scale(1.1)"/>
+    <use xlink:href="#fir" transform="translate(664 54) scale(.8)"/>
+    <use xlink:href="#fir" transform="translate(679 22) scale(1.8)"/>
+    <use xlink:href="#fir" transform="translate(704 31) scale(1.5)"/>
+    <path d="M0 76 82 80 127 84 198 87H0ZM720 75 622 80 515 87H720Z"/>
+  </g>
+  <path opacity=".25" stroke="black" stroke-width="2" d="M0 90H164M192 90H280M401 90H600M616 90H720M26 95H93M106 93H140M590 96H670M680 94H719M60 101H105M7 98H32M262 95H331M387 99H435M533 93H558M652 102H700M25 107H48M692 108H720"/>
+</svg>

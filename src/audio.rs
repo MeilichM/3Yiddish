@@ -378,10 +378,18 @@ mod native {
             }
         }
 
+        pub fn set_speed(&self, rate: f32) {
+            if let Self::Native(_, player, _) = self {
+                player.set_speed(rate);
+            }
+        }
+
         /// Jump to `seconds` from the start.
         pub fn seek(&self, seconds: f32) {
             if let Self::Native(_, player, _) = self {
-                let _ = player.try_seek(std::time::Duration::from_secs_f32(seconds.max(0.0)));
+                let _ = player.try_seek(std::time::Duration::from_secs_f32(
+                    seconds.max(0.0) / player.speed(),
+                ));
             }
         }
 
@@ -780,6 +788,7 @@ mod termux {
                 *player = play(&self.path).ok();
             }
         }
+        pub fn set_speed(&self, _rate: f32) {}
         pub fn seek(&self, _seconds: f32) {}
         pub fn done(&mut self) -> bool {
             // Paused is not finished.
