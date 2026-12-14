@@ -1,10 +1,10 @@
 [package]
 name = "three-yiddish"
 default-run = "3yiddish"
-version = "0.6.0"
+version = "0.7.1"
 edition = "2024"
 publish = false
-license = "CC-BY-NC-SA-4.0"
+license = "PolyForm-Noncommercial-1.0.0"
 description = "3Yiddish: modular local language, transcription and speech middleware"
 
 [[bin]]
@@ -12,13 +12,17 @@ name = "3yiddish"
 path = "src/main.rs"
 
 [dependencies]
+three-yiddish-client = { path = "crates/client" }
 qrcode = { version = "0.14", default-features = false }
 ratatui = "0.30"
 crossterm = "0.29"
 unicode-bidi = "0.3"
+unicode-segmentation = "1"
+unicode-width = "0.2"
 textwrap = "0.16"
 anyhow = "1"
 axum = { version = "0.8", features = ["multipart"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive", "env"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "blocking"] }
 serde = { version = "1", features = ["derive"] }
@@ -33,13 +37,19 @@ whisper-rs = "0.16"
 ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-17"] }
 hound = "3.5"
 symphonia = { version = "0.6", features = ["all"] }
+opus-decoder = "0.1"
 self-replace = "1.5"
 ratatui-image = { version = "11.1.0", default-features = false }
 image = { version = "0.25", default-features = false }
+fontdue = { version = "0.9.5", default-features = false, features = ["std"] }
+rustybuzz = "0.20.1"
 
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
+
+[build-dependencies]
+cc = "1"
 
 [profile.release]
 strip = true
@@ -49,6 +59,10 @@ lto = "thin"
 [features]
 # GPU through Vulkan (NVIDIA, AMD, Intel) for Windows and Linux; macOS already uses Metal.
 vulkan = ["whisper-rs/vulkan"]
+# NVIDIA CUDA backend (when built with CUDA toolkit).
+cuda = ["whisper-rs/cuda"]
+# AMD ROCm / hipBLAS backend.
+hipblas = ["whisper-rs/hipblas"]
 # The second Transcribe engine (Meta Omnilingual through ONNX Runtime); desktop builds only.
 omni = ["dep:ort"]
 # Release builds for Linux: the Omnilingual engine on systems older than its runtime was
@@ -78,3 +92,11 @@ arboard = "3"
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"

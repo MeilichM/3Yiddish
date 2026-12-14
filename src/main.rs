@@ -1,7 +1,13 @@
+mod hosted;
+
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use serde_json::{Value, json};
-use std::{io::Write, path::PathBuf, time::Duration};
+use serde_json::json;
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+    time::Duration,
+};
 use three_yiddish::{
     config::Config,
     service::{App, router},
@@ -31,26 +37,139 @@ enum ModelAction {
     Pull,
     /// Show the installed model.
     Status,
+    /// List all installed Transcribe models.
+    List,
+    /// Switch active Transcribe model by installed version name.
+    Use { version: String },
+    /// Validate and install a local Frontier GGUF model file and make it active.
+    Install {
+        file: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long)]
+        vad: Option<PathBuf>,
+    },
+    /// Remove an inactive installed model to free disk space.
+    Remove { version: String },
+    /// Quantize a Frontier F16/F32 GGUF file into a smaller preset.
+    #[command(hide = true)]
+    Quantize {
+        input: PathBuf,
+        output: PathBuf,
+        #[arg(long)]
+        preset: String,
+        #[arg(long)]
+        imatrix: Option<PathBuf>,
+    },
     /// Switch back to the previous model.
     Rollback,
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Authorize this device through JTech Forums.
+    Login,
+    /// Revoke and forget this device's hosted session.
+    Logout,
+    /// List devices signed in to your JTech account.
+    Devices {
+        /// Renew this CLI login without changing other devices.
+        #[arg(long, conflicts_with_all = ["revoke","logout_all"])]
+        renew: bool,
+        /// Sign out another device using its session ID.
+        #[arg(long, value_name = "SESSION_ID", conflicts_with = "logout_all")]
+        revoke: Option<String>,
+        /// Sign out every device, including this CLI.
+        #[arg(long)]
+        logout_all: bool,
+    },
+    /// Check or change one hosted privacy setting. Both default to off.
+    Privacy {
+        /// Allow technical diagnostics without recordings or transcripts.
+        #[arg(long, value_parser=["on","off"], conflicts_with="model_sharing")]
+        diagnostics: Option<String>,
+        /// Allow hosted recordings and transcripts to be used for training, except Private Notes.
+        #[arg(long, value_parser=["on","off"])]
+        model_sharing: Option<String>,
+        /// Turn off both hosted opt-ins and delete diagnostics and open shared clips.
+        #[arg(long, conflicts_with_all = ["diagnostics", "model_sharing"])]
+        delete_telemetry: bool,
+    },
+    /// Check an existing hosted job once and print JSON without resubmitting.
+    Job { id: String },
+    /// Show your hosted balance.
+    Credits {
+        /// Include recent changes, balances and the daily audio limit.
+        #[arg(long)]
+        history: bool,
+    },
+    /// Earn credits with a clip correction or a ZIP for review.
+    Contribute {
+        #[command(subcommand)]
+        action: hosted::Contribution,
+    },
     /// Run the HTTP service. Never starts or rents a model automatically.
-    Serve,
+    Serve {
+        /// Run an app-owned service on a private port for the lifetime of the stdin pipe.
+        #[arg(long,hide=true,conflicts_with_all=["listen","token_env"])]
+        managed: bool,
+        /// Address to listen on (overrides `listen` in config.toml, e.g. 0.0.0.0:8793).
+        #[arg(long)]
+        listen: Option<std::net::SocketAddr>,
+        /// Environment variable holding the bearer token (defaults to THREE_YIDDISH_API_TOKEN when listening outside loopback).
+        #[arg(long)]
+        token_env: Option<String>,
+    },
     /// Open the app (the same as running `3yiddish` alone).
     Tui {
+        /// Use the local service instead of Hosted.
+        #[arg(long)]
+        local: bool,
+        /// Open a copy of a 3Yiddish session JSON without loading audio or attachments.
+        #[arg(long, value_name = "FILE")]
+        open_session: Option<PathBuf>,
         /// No longer used; accepted so a Refresh from an older version still starts.
         #[arg(long, hide = true)]
         watch: Vec<String>,
     },
     /// Check service configuration status without loading models or making inference calls.
     Doctor,
-    /// Transcribe an audio file.
+    /// Transcribe one or more audio files.
     Transcribe {
-        file: PathBuf,
+        /// Use the paid JTech account instead of a local model.
+        #[arg(long, conflicts_with_all = ["compute","model"])]
+        hosted: bool,
+        /// Return English from a hosted recording.
+        #[arg(long, requires = "hosted")]
+        speech_en: bool,
+        /// Submit each short clip as one paid Hosted Live final (maximum 2 MiB).
+        #[arg(long, requires = "hosted", conflicts_with = "private_note")]
+        live_chunk: bool,
+        /// Exclude these recordings from hosted model sharing and transcript storage.
+        #[arg(long, requires = "hosted")]
+        private_note: bool,
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
         #[arg(long)]
         model: Option<String>,
+        /// Compute device override: gpu or cpu.
+        #[arg(long)]
+        compute: Option<String>,
+        /// Emit JSON output with timing and engine metadata.
+        #[arg(long)]
+        json: bool,
+        /// Write output to file instead of stdout.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Convert transcript JSON or JSON Lines without submitting audio again.
+    Export {
+        input: PathBuf,
+        #[arg(long, default_value = "txt", value_parser = ["txt", "md", "srt", "vtt"])]
+        format: String,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
     /// Download the latest Transcribe model, show the installed one, or roll back.
     Model {
@@ -59,6 +178,9 @@ enum Command {
     },
     /// Push-to-talk: hold a key anywhere, speak, let go, and the Yiddish is typed where you are.
     Dictate {
+        /// Tie this instance to the desktop app's lifetime.
+        #[arg(long, hide = true, conflicts_with = "action")]
+        managed: bool,
         /// start | stop | toggle (for compositor key bindings on Wayland)
         action: Option<String>,
         /// Hold-to-talk key: F1-F12, CapsLock, ScrollLock, Pause, RightAlt, RightCtrl, Insert
@@ -66,9 +188,20 @@ enum Command {
         key: String,
     },
     /// Update 3Yiddish itself to the latest release.
-    Update,
-    /// Termux on a phone: get a font in which Yiddish letters are drawn properly.
-    Font,
+    Update {
+        /// Check for a complete native app package instead of replacing the standalone CLI.
+        #[arg(long)]
+        app: bool,
+        /// Save a verified app package to a new file for installation.
+        #[arg(long, requires = "app")]
+        output: Option<PathBuf>,
+    },
+    /// Install the Termux font or choose the desktop app's reading font.
+    Font {
+        /// Read or set the desktop app preference. Takes effect when the app opens.
+        #[arg(long, value_parser = ["status", "system", "cousine"])]
+        app: Option<String>,
+    },
     /// Score transcripts made elsewhere against a test set, with the same measure as `bench`:
     /// HEARD is a JSON object {audio file name: transcript}.
     #[command(hide = true)]
@@ -81,6 +214,9 @@ enum Command {
         model: Option<PathBuf>,
         #[arg(long)]
         vad: Option<PathBuf>,
+        /// Compute device override: gpu or cpu.
+        #[arg(long)]
+        compute: Option<String>,
         /// Print totals only (for public CI logs).
         #[arg(long)]
         summary: bool,
@@ -89,14 +225,18 @@ enum Command {
     /// `on` shows Pair phone in the app, `off` hides it, `status` says where things stand.
     #[command(hide = true)]
     Playground {
-        #[arg(value_parser = ["on", "off", "status"], default_value = "status")]
+        #[arg(value_parser = ["on", "off", "status", "enrollment", "accept-v2"], default_value = "status")]
         action: String,
     },
-    /// Sharing what you transcribe with 3Yiddish: `on`, `off` (also deletes what is
-    /// waiting), `status`, or `now` (send what is waiting).
+    /// Sharing what you transcribe with 3Yiddish: `on` (terminal only), `off` (also deletes what is
+    /// waiting), `status`, `now` (send what is waiting), or `include-app` (terminal and local app).
     Share {
-        #[arg(value_parser = ["on", "off", "status", "now"], default_value = "status")]
+        #[arg(value_parser = ["on", "off", "status", "now", "include-app"], default_value = "status")]
         action: String,
+        #[arg(long, hide = true)]
+        app_ready: bool,
+        #[arg(long, hide = true)]
+        app_input: bool,
     },
     /// Synthesize Yiddish speech to a WAV file using the local Speak model.
     #[command(hide = true)]
@@ -106,19 +246,6 @@ enum Command {
         output: PathBuf,
     },
 }
-async fn response(response: reqwest::Response) -> Result<Value> {
-    let status = response.status();
-    let body: Value = response.json().await.context("Invalid service response")?;
-    if !status.is_success() {
-        bail!(
-            "Service returned {status}: {}",
-            body.pointer("/error/message")
-                .and_then(Value::as_str)
-                .unwrap_or("request failed")
-        );
-    }
-    Ok(body)
-}
 #[tokio::main]
 async fn main() -> Result<()> {
     // A bare `3yiddish` opens the app.
@@ -127,7 +254,49 @@ async fn main() -> Result<()> {
         args.push("tui".into());
     }
     let mut cli = Cli::parse_from(args);
-    if let Command::Dictate { action, key } = &cli.command {
+    // Read relative paths before entering the app home. A refresh has its own
+    // newer workspace and must not re-import an older copy of the original.
+    let imported = match &cli.command {
+        Command::Tui {
+            open_session: Some(path),
+            ..
+        } if std::env::var_os("THREE_YIDDISH_TUI_RESUME").is_none() => {
+            Some(three_yiddish_client::session::TerminalFile::read(path)?)
+        }
+        _ => None,
+    };
+    if hosted::dispatch(&cli.command).await? {
+        return Ok(());
+    }
+    if let Command::Export {
+        input,
+        format,
+        output,
+    } = &cli.command
+    {
+        use three_yiddish_client::export;
+        let rows = export::parse(&std::fs::read(input)?)?;
+        let data = export::render(
+            rows.iter().map(|v| export::Row {
+                mine: false,
+                text: v["text"].as_str().unwrap_or_default(),
+                source: Some(v),
+            }),
+            format,
+        )?;
+        if let Some(path) = output {
+            std::fs::write(path, data)?;
+        } else {
+            print!("{data}");
+        }
+        return Ok(());
+    }
+    if let Command::Dictate {
+        action,
+        key,
+        managed,
+    } = &cli.command
+    {
         if let Some(action) = action {
             if !matches!(action.as_str(), "start" | "stop" | "toggle") {
                 bail!("Use: 3yiddish dictate [start|stop|toggle]");
@@ -136,9 +305,30 @@ async fn main() -> Result<()> {
         }
         three_yiddish::paths::enter_home()?;
         // Runs on the main thread: macOS needs the keyboard listener there.
+        if *managed {
+            return three_yiddish::dictate::run_managed(key, &cli.server);
+        }
         return three_yiddish::dictate::run(key, &cli.server);
     }
-    if matches!(cli.command, Command::Font) {
+    if let Command::Font { app } = &cli.command {
+        if let Some(choice) = app {
+            anyhow::ensure!(
+                !three_yiddish::font::termux(),
+                "Choose Reading font inside the Android app"
+            );
+            let dirs = directories::ProjectDirs::from("org", "TripleU", "3Yiddish")
+                .context("No local app data directory")?;
+            let enabled = three_yiddish_client::font::cousine(
+                dirs.data_local_dir(),
+                match choice.as_str() {
+                    "system" => Some(false),
+                    "cousine" => Some(true),
+                    _ => None,
+                },
+            )?;
+            println!("{}", if enabled { "Cousine" } else { "System" });
+            return Ok(());
+        }
         if !three_yiddish::font::termux() {
             println!("This is for Termux on a phone; here the terminal's own font is used.");
             return Ok(());
@@ -150,7 +340,10 @@ async fn main() -> Result<()> {
         println!("  {}", three_yiddish::font::UNDO);
         return Ok(());
     }
-    if matches!(cli.command, Command::Update) {
+    if let Command::Update { app, output } = &cli.command {
+        if *app {
+            return three_yiddish::update::app(output.as_deref()).await;
+        }
         match tokio::task::spawn_blocking(three_yiddish::update::update)
             .await?
             .map_err(online)?
@@ -162,11 +355,29 @@ async fn main() -> Result<()> {
         }
         return Ok(());
     }
-    if let Command::Share { action } = &cli.command {
+    if let Command::Share {
+        action,
+        app_ready,
+        app_input,
+    } = &cli.command
+    {
         use three_yiddish::share;
         three_yiddish::paths::enter_home()?;
         let owner = three_yiddish::phone::owner();
+        if *app_ready {
+            if share::includes_app() && share::active() {
+                println!("ready");
+            }
+            return Ok(());
+        }
+        if *app_input {
+            return share::receive_app().await;
+        }
         match action.as_str() {
+            "include-app" => {
+                share::include_app()?;
+                println!("{}", share::WHAT);
+            }
             "on" if owner => {
                 bail!("This computer has the owner's playground switched on; it never shares.")
             }
@@ -193,6 +404,14 @@ async fn main() -> Result<()> {
                 (false, None) => "off (not asked yet)",
             }
         );
+        println!(
+            "Local app sharing: {}",
+            if share::on() && share::includes_app() {
+                "on"
+            } else {
+                "off"
+            }
+        );
         if !items.is_empty() {
             println!(
                 "Waiting to be sent: {} ({:.1} MB)",
@@ -208,6 +427,22 @@ async fn main() -> Result<()> {
     if let Command::Playground { action } = &cli.command {
         let home = three_yiddish::paths::enter_home()?;
         let marker = three_yiddish::paths::playground_marker();
+        // Local companion only. No browser or phone endpoint can change sharing.
+        if matches!(action.as_str(), "enrollment" | "accept-v2") {
+            use three_yiddish::{phone, share};
+            if action == "accept-v2" && !phone::playground() {
+                if phone::CONSENT != "2" {
+                    bail!("Update the app to read the latest contribution terms");
+                }
+                share::accept_contribute()?;
+            }
+            if phone::playground() {
+                println!("ready");
+            } else {
+                println!("required-{}", phone::CONSENT);
+            }
+            return Ok(());
+        }
         match action.as_str() {
             "on" => std::fs::write(&marker, "")?,
             "off" => {
@@ -242,21 +477,13 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     if let Command::Score { gold, heard } = &cli.command {
-        let items: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(gold)?)?;
-        let heard: std::collections::HashMap<String, String> =
-            serde_json::from_slice(&std::fs::read(heard)?)?;
-        let mut total = 0.0;
-        for item in &items {
-            let text = heard
-                .get(item["audio"].as_str().unwrap_or_default())
-                .map(String::as_str)
-                .unwrap_or_default();
-            let (_, cer) =
-                three_yiddish::tui::errors(item["gold"].as_str().unwrap_or_default(), text)?;
-            total += (1.0 - cer).max(0.0);
-        }
-        let mean = total / items.len().max(1) as f64;
-        println!("{}", (mean * 1000.0).round() / 10.0);
+        println!(
+            "{}",
+            three_yiddish_client::score::transcripts(
+                &std::fs::read(gold)?,
+                &std::fs::read(heard)?
+            )?
+        );
         return Ok(());
     }
     if let Command::Bench {
@@ -264,10 +491,18 @@ async fn main() -> Result<()> {
         audio,
         model,
         vad,
+        compute,
         summary,
     } = &cli.command
     {
         let summary = *summary;
+        let compute_override = match compute {
+            Some(c) => Some(
+                three_yiddish::asr::Compute::parse(c)
+                    .context("Unknown --compute mode (use gpu or cpu)")?,
+            ),
+            None => None,
+        };
         let (gold, audio, model, vad) = (gold.clone(), audio.clone(), model.clone(), vad.clone());
         let report = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
             // This command stays in the user's folder, so the home's files are named in full.
@@ -280,19 +515,37 @@ async fn main() -> Result<()> {
                     (m, vad.or(v))
                 }
             };
-            let compute = three_yiddish::asr::preferred_at(&home.join(three_yiddish::paths::compute()));
+            let compute = compute_override
+                .unwrap_or_else(|| three_yiddish::asr::preferred_at(&home.join(three_yiddish::paths::compute())));
             let engine = three_yiddish::asr::Engine::load(&model, vad.as_deref(), compute)?;
             let items: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&gold)?)?;
             let mut scores = Vec::new();
+            let mut total_audio_s = 0.0f64;
+            let bench_start = std::time::Instant::now();
             for item in &items {
                 let file = audio.join(item["audio"].as_str().context("gold item without audio")?);
-                let heard = engine.transcribe(&three_yiddish::asr::decode(std::fs::read(&file)?)?)?;
+                let pcm = three_yiddish::asr::decode(std::fs::read(&file)?)?;
+                total_audio_s += pcm.len() as f64 / 16_000.0;
+                let heard = engine.transcribe(&pcm)?;
                 let (_, cer) = three_yiddish::tui::errors(item["gold"].as_str().unwrap_or_default(), &heard)?;
                 scores.push(serde_json::json!({"n": item["n"], "score": (1.0 - cer).max(0.0), "heard": heard}));
             }
+            let took_s = bench_start.elapsed().as_secs_f64();
+            let rtf = if total_audio_s > 0.0 {
+                (took_s / total_audio_s * 1000.0).round() / 1000.0
+            } else {
+                0.0
+            };
             let mean = scores.iter().filter_map(|s| s["score"].as_f64()).sum::<f64>() / scores.len().max(1) as f64;
             // The engine is named after the run: a GPU that failed shows up as "cpu" here.
-            let mut report = serde_json::json!({"readings": scores.len(), "score": (mean * 1000.0).round() / 10.0, "engine": engine.compute().name()});
+            let mut report = serde_json::json!({
+                "readings": scores.len(),
+                "score": (mean * 1000.0).round() / 10.0,
+                "engine": engine.compute().name(),
+                "audio_s": (total_audio_s * 10.0).round() / 10.0,
+                "took_s": (took_s * 100.0).round() / 100.0,
+                "rtf": rtf,
+            });
             if !summary {
                 report["items"] = scores.into();
             }
@@ -302,14 +555,58 @@ async fn main() -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
-    // Commands that run fully on this machine, in the app's home folder.
-    let file_arg = match &cli.command {
-        Command::Transcribe { file, .. } => Some(std::path::absolute(file)?),
+    // Commands that run fully on this machine, in the app's home folder. Resolve path args first!
+    let abs_files: Vec<PathBuf> = match &cli.command {
+        Command::Transcribe { files, .. } => files
+            .iter()
+            .map(std::path::absolute)
+            .collect::<std::io::Result<Vec<_>>>()?,
+        _ => Vec::new(),
+    };
+    let abs_output: Option<PathBuf> = match &cli.command {
+        Command::Transcribe {
+            output: Some(p), ..
+        } => Some(std::path::absolute(p)?),
+        _ => None,
+    };
+    let abs_model_file: Option<PathBuf> = match &cli.command {
+        Command::Transcribe { model: Some(m), .. } => {
+            let p = PathBuf::from(m);
+            p.exists().then(|| std::path::absolute(&p)).transpose()?
+        }
+        _ => None,
+    };
+    let abs_install_paths: Option<(PathBuf, Option<PathBuf>)> = match &cli.command {
+        Command::Model {
+            action: ModelAction::Install { file, vad, .. },
+        } => Some((
+            std::path::absolute(file)?,
+            vad.as_ref().map(std::path::absolute).transpose()?,
+        )),
+        _ => None,
+    };
+    let abs_quant_paths: Option<(PathBuf, PathBuf, Option<PathBuf>)> = match &cli.command {
+        Command::Model {
+            action:
+                ModelAction::Quantize {
+                    input,
+                    output,
+                    imatrix,
+                    ..
+                },
+        } => Some((
+            std::path::absolute(input)?,
+            std::path::absolute(output)?,
+            imatrix.as_ref().map(std::path::absolute).transpose()?,
+        )),
         _ => None,
     };
     if matches!(
         cli.command,
-        Command::Tui { .. } | Command::Serve | Command::Model { .. } | Command::Transcribe { .. }
+        Command::Tui { .. }
+            | Command::Serve { .. }
+            | Command::Model { .. }
+            | Command::Transcribe { .. }
     ) {
         // An explicit --config is relative to where the user is; the default lives in the home.
         let explicit = cli.config != std::path::Path::new("config.toml");
@@ -354,11 +651,29 @@ async fn main() -> Result<()> {
             }
             ModelAction::Status => {
                 match three_yiddish::model::current(&std::env::current_dir()?.join(&models)) {
-                    Some((version, path, vad)) => println!(
-                        "Transcribe model {version}\n  {}\n  VAD: {}",
-                        path.display(),
-                        vad.map_or("none".into(), |v| v.display().to_string())
-                    ),
+                    Some((version, path, vad)) => {
+                        let size_gib = std::fs::metadata(&path)
+                            .map(|m| m.len() as f64 / 1_073_741_824.0)
+                            .unwrap_or(0.0);
+                        println!(
+                            "Transcribe model {version} ({size_gib:.2} GiB)\n  {}\n  VAD: {}",
+                            path.display(),
+                            vad.map_or("none".into(), |v| v.display().to_string())
+                        );
+                        if path
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+                            && let Ok(info) = three_yiddish::frontier::inspect(&path)
+                        {
+                            println!(
+                                "  GGUF: enc={}, dec={}, vocab={}, tensors={}",
+                                info["enc_quant"].as_str().unwrap_or("?"),
+                                info["dec_quant"].as_str().unwrap_or("?"),
+                                info["vocab_size"],
+                                info["n_tensors"],
+                            );
+                        }
+                    }
                     None => println!("No Transcribe model installed. Run: 3yiddish model pull"),
                 }
                 println!("Engine: {}", three_yiddish::asr::preferred().label());
@@ -366,30 +681,228 @@ async fn main() -> Result<()> {
                     println!("GPU: {gpu}");
                 }
             }
+            ModelAction::List => {
+                let root = std::env::current_dir()?.join(&models);
+                let list = three_yiddish::model::detailed_list(&root);
+                if list.is_empty() {
+                    println!("No Transcribe models installed.");
+                } else {
+                    for m in list {
+                        let mark = if m.active { "*" } else { " " };
+                        let size_str = if m.size >= 1_073_741_824 {
+                            format!("{:.2} GiB", m.size as f64 / 1_073_741_824.0)
+                        } else {
+                            format!("{:.1} MiB", m.size as f64 / 1_048_576.0)
+                        };
+                        let quant = m.gguf.as_ref().map_or(String::new(), |g| {
+                            format!(
+                                " [enc={} dec={} vocab={}]",
+                                g["enc_quant"].as_str().unwrap_or("?"),
+                                g["dec_quant"].as_str().unwrap_or("?"),
+                                g["vocab_size"],
+                            )
+                        });
+                        println!(
+                            "{mark} {}  ({})  engine={}{}  size={size_str}",
+                            m.version, m.label, m.engine, quant
+                        );
+                    }
+                }
+            }
+            ModelAction::Use { version } => {
+                let root = std::env::current_dir()?.join(&models);
+                three_yiddish::model::use_version(&root, version)?;
+                println!("Now using {version}");
+            }
+            ModelAction::Install { name, label, .. } => {
+                let (src, vad) = abs_install_paths.context("Missing GGUF path")?;
+                let root = std::env::current_dir()?.join(&models);
+                let name = name.clone();
+                let label = label.clone();
+                let version = tokio::task::spawn_blocking(move || {
+                    three_yiddish::model::install_local_gguf(
+                        &root,
+                        &src,
+                        name.as_deref(),
+                        label.as_deref(),
+                        vad.as_deref(),
+                    )
+                })
+                .await??;
+                println!("Installed and activated {version}");
+            }
+            ModelAction::Remove { version } => {
+                let root = std::env::current_dir()?.join(&models);
+                three_yiddish::model::remove(&root, version)?;
+                println!("Removed {version}.");
+            }
+            ModelAction::Quantize { preset, .. } => {
+                let (input, output, imatrix) = abs_quant_paths.context("Missing quantize paths")?;
+                let preset = preset.clone();
+                let t0 = std::time::Instant::now();
+                let in_bytes = std::fs::metadata(&input).map(|m| m.len()).unwrap_or(0);
+                let (info, out_bytes) = tokio::task::spawn_blocking(move || -> Result<_> {
+                    three_yiddish::frontier::quantize(
+                        &input,
+                        &output,
+                        &preset,
+                        imatrix.as_deref(),
+                    )?;
+                    let out_bytes = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
+                    let info = three_yiddish::frontier::inspect(&output)?;
+                    Ok((info, out_bytes))
+                })
+                .await??;
+                let dt = t0.elapsed().as_secs_f64();
+                println!(
+                    "Quantized {:.2} GiB -> {:.2} GiB in {dt:.1}s (enc={}, dec={}, vocab={}, tensors={})",
+                    in_bytes as f64 / 1_073_741_824.0,
+                    out_bytes as f64 / 1_073_741_824.0,
+                    info["enc_quant"].as_str().unwrap_or("?"),
+                    info["dec_quant"].as_str().unwrap_or("?"),
+                    info["vocab_size"],
+                    info["n_tensors"],
+                );
+            }
             ModelAction::Rollback => {
                 println!("Now using {}", three_yiddish::model::rollback(&models)?);
             }
         }
         return Ok(());
     }
-    if let (Command::Transcribe { .. }, Some(file)) = (&cli.command, &file_arg)
-        && let Some((_, model, vad)) = three_yiddish::model::current(&models)
+    if let Command::Transcribe {
+        model: model_arg,
+        compute: compute_arg,
+        json: as_json,
+        ..
+    } = &cli.command
     {
-        let bytes = std::fs::read(file).context("Cannot read audio file")?;
-        let text = tokio::task::spawn_blocking(move || -> Result<String> {
-            let engine = three_yiddish::asr::Engine::load(
-                &model,
-                vad.as_deref(),
-                three_yiddish::asr::preferred(),
-            )?;
-            engine.transcribe(&three_yiddish::asr::decode(bytes)?)
-        })
-        .await??;
-        println!("{text}");
-        return Ok(());
+        let resolved_model: Option<(String, PathBuf, Option<PathBuf>)> =
+            if let Some(path) = &abs_model_file {
+                Some((
+                    path.file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("local")
+                        .to_owned(),
+                    path.clone(),
+                    None,
+                ))
+            } else if let Some(ver) = model_arg {
+                three_yiddish::model::get_version(&models, ver)
+            } else {
+                three_yiddish::model::current(&models)
+            };
+        if let Some((ver_label, model_path, vad_path)) = resolved_model {
+            let compute = match compute_arg {
+                Some(c) => three_yiddish::asr::Compute::parse(c)
+                    .context("Unknown --compute mode (use gpu or cpu)")?,
+                None => three_yiddish::asr::preferred(),
+            };
+            let as_json = *as_json;
+            let files = abs_files;
+            let out_path = abs_output;
+            let rendered = tokio::task::spawn_blocking(move || -> Result<String> {
+                let load_t0 = std::time::Instant::now();
+                let engine =
+                    three_yiddish::asr::Engine::load(&model_path, vad_path.as_deref(), compute)?;
+                let load_ms = u64::try_from(load_t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let mut rows = Vec::with_capacity(files.len());
+                let mut plain_lines = Vec::with_capacity(files.len());
+                for file in &files {
+                    let bytes = std::fs::read(file)
+                        .with_context(|| format!("Cannot read audio file {}", file.display()))?;
+                    let pcm = three_yiddish::asr::decode(bytes)?;
+                    let audio_ms = u64::try_from(pcm.len())
+                        .unwrap_or(u64::MAX)
+                        .saturating_mul(1000)
+                        / 16_000;
+                    let st = std::time::Instant::now();
+                    let text = engine.transcribe(&pcm)?;
+                    let took_ms = u64::try_from(st.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    let rtf = if audio_ms > 0 {
+                        ((took_ms as f64 / audio_ms as f64) * 1000.0).round() / 1000.0
+                    } else {
+                        0.0
+                    };
+                    if files.len() == 1 {
+                        plain_lines.push(text.clone());
+                    } else {
+                        plain_lines.push(format!("{}\t{text}", file.display()));
+                    }
+                    rows.push(json!({
+                        "file": file.display().to_string(),
+                        "text": text,
+                        "audio_ms": audio_ms,
+                        "took_ms": took_ms,
+                        "load_ms": load_ms,
+                        "rtf": rtf,
+                        "engine": engine.compute().name(),
+                        "model": ver_label,
+                    }));
+                }
+                if as_json {
+                    let payload = if rows.len() == 1 {
+                        serde_json::to_string_pretty(&rows[0])?
+                    } else {
+                        serde_json::to_string_pretty(&rows)?
+                    };
+                    Ok(payload)
+                } else {
+                    Ok(plain_lines.join("\n"))
+                }
+            })
+            .await??;
+            if let Some(dest) = out_path {
+                std::fs::write(&dest, format!("{rendered}\n"))?;
+            } else {
+                println!("{rendered}");
+            }
+            return Ok(());
+        } else if abs_model_file.is_none() && model_arg.is_some() {
+            bail!(
+                "Model '{}' is neither an existing file nor an installed model version",
+                model_arg.as_deref().unwrap_or_default()
+            );
+        }
     }
-    if matches!(cli.command, Command::Serve) {
-        return serve(Config::load_or_default(&cli.config)?, true).await;
+    if let Command::Serve {
+        listen,
+        token_env,
+        managed,
+    } = cli.command
+    {
+        let mut config = Config::load_or_default(&cli.config)?;
+        if managed {
+            config.listen = "127.0.0.1:0".parse()?;
+            config.api_token_env = Some(three_yiddish_client::companion::SESSION_ENV.into());
+            let listener = tokio::net::TcpListener::bind(config.listen).await?;
+            let app = App::new(config)?;
+            let phone = app.phone_hub();
+            println!("3YIDDISH_READY {}", listener.local_addr()?.port());
+            io::stdout().flush()?;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let _ = io::stdin().read_exact(&mut [0u8; 1]);
+                let _ = tx.send(());
+            });
+            axum::serve(listener, router(app))
+                .with_graceful_shutdown(async {
+                    let _ = rx.await;
+                })
+                .await?;
+            phone.shutdown().await;
+            return Ok(());
+        }
+        if let Some(addr) = listen {
+            config.listen = addr;
+        }
+        if let Some(env_name) = token_env {
+            config.api_token_env = Some(env_name);
+        } else if !config.listen.ip().is_loopback() && config.api_token_env.is_none() {
+            config.api_token_env = Some("THREE_YIDDISH_API_TOKEN".into());
+        }
+        return serve(config, true).await;
     }
     let url = reqwest::Url::parse(&cli.server)?;
     if !matches!(url.scheme(), "http" | "https")
@@ -420,66 +933,71 @@ async fn main() -> Result<()> {
         .build()?;
     let base = cli.server.trim_end_matches('/');
     match cli.command {
-        Command::Serve
+        Command::Login
+        | Command::Logout
+        | Command::Devices { .. }
+        | Command::Privacy { .. }
+        | Command::Job { .. }
+        | Command::Credits { .. }
+        | Command::Contribute { .. }
+        | Command::Serve { .. }
+        | Command::Export { .. }
         | Command::Model { .. }
-        | Command::Update
-        | Command::Font
+        | Command::Update { .. }
+        | Command::Font { .. }
         | Command::Dictate { .. }
         | Command::Score { .. }
         | Command::Playground { .. }
         | Command::Share { .. }
         | Command::Bench { .. } => unreachable!(),
-        Command::Tui { .. } => {
-            // One binary: when no 3Yiddish service is running yet, run it inside this process.
-            if client
-                .get(format!("{base}/v1/status"))
-                .send()
-                .await
-                .is_err()
-            {
-                let config = Config::load_or_default(&cli.config)?;
-                tokio::spawn(async move {
-                    if let Err(error) = serve(config, false).await {
-                        eprintln!("3Yiddish service stopped: {error}");
-                    }
-                });
-                for _ in 0..50 {
-                    if client.get(format!("{base}/v1/status")).send().await.is_ok() {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        Command::Tui { local, .. } => {
+            // Hosted sessions never need to load a local model or start a listener.
+            let (start, wait) = tokio::sync::oneshot::channel();
+            let config_path = cli.config.clone();
+            let probe = client.clone();
+            let endpoint = base.to_owned();
+            let service = tokio::spawn(async move {
+                if wait.await.is_err() {
+                    return;
                 }
-            }
-            three_yiddish::tui::run(client, base.to_owned()).await?;
+                if endpoint == "http://127.0.0.1:8793"
+                    && probe
+                        .get(format!("{endpoint}/v1/status"))
+                        .send()
+                        .await
+                        .is_err()
+                {
+                    match Config::load_or_default(&config_path) {
+                        Ok(config) => {
+                            if let Err(e) = serve(config, false).await {
+                                eprintln!("Local service stopped: {e}")
+                            }
+                        }
+                        Err(e) => eprintln!("Local service configuration: {e}"),
+                    }
+                }
+            });
+            let result = three_yiddish::tui::run_interactive(
+                client,
+                base.to_owned(),
+                imported,
+                Some(start),
+                local,
+            )
+            .await;
+            service.abort();
+            result?;
         }
         Command::Doctor => {
+            let service = three_yiddish_client::LocalService::new(client, base);
             println!(
                 "{}",
-                serde_json::to_string_pretty(
-                    &response(client.get(format!("{base}/v1/status")).send().await?).await?
-                )?
+                serde_json::to_string_pretty(&service.status().await?)?
             );
         }
         Command::Speak { text, output } => {
-            let mut result = client
-                .post(format!("{base}/v1/audio/speech"))
-                .json(&json!({"input":text,"voice":"default","response_format":"wav"}))
-                .send()
-                .await?;
-            if !result.status().is_success() {
-                response(result).await?;
-                unreachable!();
-            }
-            let mut audio = Vec::new();
-            while let Some(chunk) = result.chunk().await? {
-                if audio.len() + chunk.len() > 25 * 1024 * 1024 {
-                    bail!("Speak response exceeds 25 MiB");
-                }
-                audio.extend_from_slice(&chunk);
-            }
-            if audio.len() < 44 || &audio[..4] != b"RIFF" || &audio[8..12] != b"WAVE" {
-                bail!("Service returned invalid WAV audio");
-            }
+            let service = three_yiddish_client::LocalService::new(client, base);
+            let audio = service.speak(&text).await?;
             // Never overwrite an existing recording or output file.
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
@@ -488,29 +1006,42 @@ async fn main() -> Result<()> {
             file.write_all(&audio)?;
             println!("{}", output.display());
         }
-        Command::Transcribe { file, model } => {
-            let file = file_arg.unwrap_or(file);
-            let metadata = tokio::fs::metadata(&file)
-                .await
-                .context("Cannot read audio file")?;
-            if metadata.len() > 25 * 1024 * 1024 {
-                bail!("Audio exceeds 25 MiB");
+        Command::Transcribe {
+            files,
+            model,
+            json: as_json,
+            ..
+        } => {
+            let files = if abs_files.is_empty() {
+                files
+            } else {
+                abs_files
+            };
+            anyhow::ensure!(!files.is_empty(), "Missing audio file");
+            let service = three_yiddish_client::LocalService::new(client, base);
+            let mut rows = Vec::new();
+            for file in files {
+                let (name, data) = three_yiddish_client::file(&file, false)?;
+                let result = service.audio(&name, data, model.as_deref(), false).await?;
+                rows.push(result);
             }
-            let part = reqwest::multipart::Part::bytes(tokio::fs::read(&file).await?)
-                .file_name("recording.wav");
-            let mut form = reqwest::multipart::Form::new().part("file", part);
-            if let Some(model) = model {
-                form = form.text("model", model);
+            let rendered = if as_json {
+                if rows.len() == 1 {
+                    serde_json::to_string_pretty(&rows[0])?
+                } else {
+                    serde_json::to_string_pretty(&rows)?
+                }
+            } else {
+                rows.iter()
+                    .map(|v| three_yiddish_client::field(v, "text"))
+                    .collect::<Result<Vec<_>>>()?
+                    .join("\n")
+            };
+            if let Some(dest) = abs_output {
+                std::fs::write(&dest, format!("{rendered}\n"))?;
+            } else {
+                println!("{rendered}");
             }
-            let result = response(
-                client
-                    .post(format!("{base}/v1/audio/transcriptions"))
-                    .multipart(form)
-                    .send()
-                    .await?,
-            )
-            .await?;
-            println!("{}", result["text"].as_str().unwrap_or_default());
         }
     }
     Ok(())

@@ -1,3 +1,15 @@
 target/
 state/
 *.part
+/config.toml
+/.env
+/.env.*
+/models/cache/
+/recordings/
+__pycache__/
+*.jks
+*.p12
+*.keystore
+*.gguf
+*.safetensors
+*.apk

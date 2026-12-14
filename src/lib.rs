@@ -1,18 +1,21 @@
-pub mod art;
+//! Internal library modules backing the 3Yiddish CLI binaries and integration tests.
+
+pub(crate) mod art;
 pub mod asr;
 pub mod audio;
 pub mod config;
 pub mod dictate;
 pub mod font;
 pub mod freebench;
+pub mod frontier;
 pub mod knowledge;
 pub mod model;
 #[cfg(feature = "omni")]
-pub mod omni;
+pub(crate) mod omni;
 pub mod paths;
 pub mod phone;
 pub mod service;
 pub mod share;
 pub mod tui;
 pub mod update;
-pub mod wordcheck;
+pub(crate) mod wordcheck;

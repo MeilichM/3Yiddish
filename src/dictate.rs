@@ -1,8 +1,8 @@
 //! Push-to-talk dictation: hold a key anywhere, speak, release, and the Yiddish is typed into
 //! whatever text field has focus.
 //!
-//! - Windows, macOS, Linux X11: the key is watched globally (rdev).
-//! - Wayland (e.g. Hyprland): apps cannot watch the keyboard, so the compositor calls
+//! - Windows, macOS: the key is watched globally (rdev).
+//! - Linux: configure desktop shortcuts that call
 //!   `3yiddish dictate start` on key press and `3yiddish dictate stop` on release.
 //!
 //! Either way the running `3yiddish dictate` process owns the microphone; `start`/`stop` reach it
@@ -40,6 +40,34 @@ type Shared = Arc<Mutex<Dictation>>;
 
 /// Run the dictation helper until killed. `key` is the hold-to-talk key (e.g. "F9", "CapsLock").
 pub fn run(key: &str, server: &str) -> Result<()> {
+    launch(key, server, false)
+}
+
+static MANAGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// Only fixed status messages cross this pipe. Never send dictated text or key events.
+fn notify(event: &str) {
+    if MANAGED.load(std::sync::atomic::Ordering::Relaxed) {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "DICTATE {event}");
+        let _ = out.flush();
+    }
+}
+
+pub fn run_managed(key: &str, server: &str) -> Result<()> {
+    anyhow::ensure!(
+        three_yiddish_client::dictation::KEYS.contains(&key),
+        "Choose a dictation shortcut"
+    );
+    std::thread::spawn(|| {
+        use std::io::Read;
+        let _ = std::io::stdin().read_exact(&mut [0]);
+        std::process::exit(0);
+    });
+    launch(key, server, true)
+}
+
+fn launch(key: &str, server: &str, managed: bool) -> Result<()> {
     let state: Shared = Arc::new(Mutex::new(Dictation {
         recorder: None,
         take: 0,
@@ -47,6 +75,10 @@ pub fn run(key: &str, server: &str) -> Result<()> {
         engine: None,
     }));
     let listener = TcpListener::bind(CONTROL).context("Dictation is already running")?;
+    if managed {
+        MANAGED.store(true, std::sync::atomic::Ordering::Relaxed);
+        notify("ready");
+    }
     let control = state.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -109,35 +141,54 @@ fn handle(stream: TcpStream, state: &Shared) -> Result<()> {
 }
 
 fn press(state: &Shared) {
-    let Ok(mut s) = state.lock() else { return };
-    if s.recorder.is_some() {
-        return; // key auto-repeat
-    }
-    match crate::audio::Recorder::start() {
-        Ok(r) => {
-            s.recorder = Some(Take::Pc(r));
-            s.take += 1;
-            // The longest take ends by itself, as if the key were let go: a release can go
-            // missing (sleep, a locked screen), and the microphone must not stay on.
-            let (state, take) = (state.clone(), s.take);
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(
-                    crate::audio::MAX_SECONDS.into(),
-                ));
-                if state
-                    .lock()
-                    .is_ok_and(|s| s.take == take && s.recorder.is_some())
-                {
-                    release(&state);
-                }
-            });
+    let server = {
+        let Ok(mut s) = state.lock() else { return };
+        if s.recorder.is_some() {
+            return; // key auto-repeat
         }
-        // Developer machines only (no PC mic there): the paired phone stands in.
-        Err(pc) if !crate::paths::at("state/read-aloud.txt").is_file() => eprintln!("{pc}"),
-        Err(pc) => match phone_start(&s.server) {
-            Ok(take) => s.recorder = Some(take),
-            Err(phone) => eprintln!("{pc}\n(Phone: {phone})"),
-        },
+        match crate::audio::Recorder::start() {
+            Ok(r) => {
+                s.recorder = Some(Take::Pc(r));
+                s.take += 1;
+                notify("recording");
+                // The longest take ends by itself, as if the key were let go: a release can go
+                // missing (sleep, a locked screen), and the microphone must not stay on.
+                let (state, take) = (state.clone(), s.take);
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(
+                        crate::audio::MAX_SECONDS.into(),
+                    ));
+                    if state
+                        .lock()
+                        .is_ok_and(|s| s.take == take && s.recorder.is_some())
+                    {
+                        release(&state);
+                    }
+                });
+                return;
+            }
+            // Developer machines only (no PC mic there): the paired phone stands in.
+            Err(pc) if !crate::paths::at("state/read-aloud.txt").is_file() => {
+                notify("mic");
+                eprintln!("{pc}");
+                return;
+            }
+            Err(pc) => (pc, s.server.clone()),
+        }
+    };
+    match phone_start(&server.1) {
+        Ok(take) => {
+            if let Ok(mut s) = state.lock()
+                && s.recorder.is_none()
+            {
+                s.recorder = Some(take);
+                notify("recording");
+            }
+        }
+        Err(phone) => {
+            notify("mic");
+            eprintln!("{}\n(Phone: {phone})", server.0);
+        }
     }
 }
 
@@ -187,6 +238,7 @@ fn phone_finish(server: &str, id: &str, revision: u64) -> Result<String> {
 fn release(state: &Shared) {
     let recorder = state.lock().ok().and_then(|mut s| s.recorder.take());
     let Some(take) = recorder else { return };
+    notify("processing");
     let state = state.clone();
     std::thread::spawn(move || {
         let server = state.lock().map(|s| s.server.clone()).unwrap_or_default();
@@ -202,12 +254,21 @@ fn release(state: &Shared) {
         match result {
             Ok(text) if !text.trim().is_empty() => {
                 if let Err(e) = type_text(&format!("{} ", text.trim())) {
+                    notify("typing");
                     eprintln!("Cannot type the text: {e}");
+                    return;
                 }
             }
             Ok(_) => {}
             Err(e) if e.to_string() == "too short" => {}
-            Err(e) => eprintln!("Transcription failed: {e}"),
+            Err(e) => {
+                notify("failed");
+                eprintln!("Transcription failed: {e}");
+                return;
+            }
+        }
+        if state.lock().is_ok_and(|s| s.recorder.is_none()) {
+            notify("ready");
         }
     });
 }
@@ -244,7 +305,10 @@ fn transcribe(state: &Shared, pcm: &[f32]) -> Result<String> {
             crate::asr::preferred(),
         )?);
     }
-    s.engine.as_ref().unwrap().transcribe(pcm)
+    let Some(engine) = s.engine.as_ref() else {
+        anyhow::bail!("dictation engine missing");
+    };
+    engine.transcribe(pcm)
 }
 
 /// Put the text into the focused field. Wayland: `wtype` types it directly. Elsewhere: copy it
@@ -377,7 +441,9 @@ fn parse_key(name: &str) -> Result<rdev::Key> {
 mod tests {
     #[test]
     fn keys_parse() {
-        assert!(super::parse_key("F9").is_ok() && super::parse_key("capslock").is_ok());
+        for key in three_yiddish_client::dictation::KEYS {
+            assert!(super::parse_key(key).is_ok(), "{key}");
+        }
         assert!(super::parse_key("banana").is_err());
     }
 }

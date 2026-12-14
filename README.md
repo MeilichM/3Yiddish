@@ -166,8 +166,8 @@ TripleU613's work. The desktop app is built on top.
 
 ## Rules (the short version)
 
-[CC BY-NC-SA 4.0](LICENSE): use it, share it, change it, have fun.
-**Don't sell it.** Ever. And anything you make from it stays just as free.
+[PolyForm Noncommercial 1.0.0](LICENSE): use it, share it, change it, have fun.
+**Don't sell it.** Ever. Models and other separately licensed parts keep their own terms.
 Credits for the giants whose shoulders we stand on: [NOTICE](NOTICE).
 
 Want to hack on it? [CONTRIBUTING.md](CONTRIBUTING.md) has the grown-up instructions.

@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::{net::SocketAddr, path::Path};
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Endpoint {
     pub url: String,
@@ -55,7 +55,7 @@ impl Endpoint {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub phone: Option<PhoneConfig>,
@@ -134,7 +134,7 @@ impl Config {
 /// The optional `[phone]` table: other ports for the playground's phone page. Older versions
 /// kept a listener address and certificates here; those keys are still accepted, and
 /// ignored, so an existing config keeps loading.
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct PhoneConfig {
     /// The phone page's own port on this computer (8796 when not given).
     pub port: Option<u16>,
