@@ -22,8 +22,8 @@ instead of a terminal, and a fully implemented push-to-talk setup.
 
 Everything else (checksums, older versions) is on the [releases page](https://github.com/MeilichM/3Yiddish/releases).
 
-The first time you open it, it asks whether to download the speech model (about 575 MB,
-one time; go make a coffee) and shows the download as it goes.
+The first time you open it, it asks whether to download the speech model, Frontier 7B (about
+5.9 GB, one time; go make a coffee, maybe two) and shows the download as it goes.
 
 <details>
 <summary><b>Windows</b> says "Windows protected your PC"?</summary>
@@ -73,11 +73,13 @@ Got a recording already? Click **+**, drag the file in, or paste it with Ctrl+V.
 
 Light, dark, or whatever your computer uses: the sun/moon button at the top.
 
-**Two models, one button.** Both are trained on heimish Yiddish: one built on OpenAI's
-Whisper, one built on Meta's Omnilingual. They make different mistakes, so if one gets a
-recording wrong, pick the other from the **Model** button at the top, or use **Transcribe
-again with…** on that recording. The second one is downloaded only when you ask for it.
-The **CPU/GPU** button shows whether your graphics card is doing the work; click it to switch.
+**The model: Frontier 7B.** TripleU's newest speech model, trained on heimish Yiddish: about
+8.3 wrong words per 100 (see the [benchmark](BENCHMARK.md)). It is big, so a graphics card
+helps a lot; one with 4 to 8 GB shares the work with the processor. Without one it runs on the
+processor, more slowly. The **CPU/GPU** button shows which is doing the work; click it to switch.
+
+Coming from an older version? Your Whisper- or Omnilingual-based model stays on the computer:
+pick it from the **Model** button at the top, or use **Transcribe again with…** on a recording.
 
 ### Type Yiddish anywhere (push-to-talk)
 

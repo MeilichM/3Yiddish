@@ -51,8 +51,8 @@ export function ModelSetup({
         <div className="flex flex-col gap-1.5">
           <h2 className="text-lg font-semibold tracking-tight">One step: the speech model</h2>
           <p className="text-sm text-muted-foreground">
-            To do that, 3Yiddish needs its speech model, about 575 MB, downloaded once. A second
-            model can be added later from the model menu at the top.
+            To do that, 3Yiddish needs its speech model, Frontier 7B, about 5.9 GB, downloaded
+            once. It is big: a good time for a coffee.
           </p>
         </div>
 

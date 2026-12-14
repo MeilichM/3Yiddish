@@ -1,5 +1,5 @@
 The 3Yiddish desktop app: talk Yiddish, get Yiddish text, on your own computer. Built on
-[3Yiddish](https://github.com/TripleU613/3Yiddish) 0.6.0 by TripleU613.
+[3Yiddish](https://github.com/TripleU613/3Yiddish) 0.7.1 by TripleU613.
 
 **Which file?**
 
@@ -16,10 +16,16 @@ The apps are not signed with a paid certificate yet, so Windows and macOS warn t
 The [README](https://github.com/MeilichM/3Yiddish#get-it) shows how to get past that.
 
 **What's in it:** transcribe by talking (click the mic or hold Space) or by dropping in a
-recording; two speech models to switch between; push-to-talk that types Yiddish into any
+recording; the Frontier 7B speech model; push-to-talk that types Yiddish into any
 program (F9 by default); Contribute; light and dark mode.
 
-**New in 0.6.4:** Chat is gone. The app is about transcribing Yiddish, and nothing else is
+**New in 0.7.1:**
+- **Frontier 7B**, TripleU's new speech model: about 8.3 wrong words per 100. It is a 5.9 GB
+  download, offered by the app; a graphics card makes it much faster. The Whisper- and
+  Omnilingual-based models you already have stay, and can still be picked from the model menu.
+- Recordings from phone keyboards (Opus/WebM) can be transcribed.
+
+**0.6.4:** Chat is gone. The app is about transcribing Yiddish, and nothing else is
 downloaded or running in the background for it. If you downloaded chat before, its files (about
 6.4 GB) can be deleted: the `state\chat` folder in the app's data folder.
 
