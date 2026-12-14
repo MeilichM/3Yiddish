@@ -4,6 +4,8 @@ The shared crate owns the Worker protocol, broker flow and local service request
 
 ## Finding controls
 
+Tap a message in Slint to show its tools. Tap again to hide them. During playback, tap a timed word to seek. In correction mode, tap a word to edit it.
+
 Open Commands with Ctrl+K or / in an empty composer. In Slint, use All actions in the session sidebar or drawer. The logo opens session navigation, which starts closed. Choose a session to return to its draft, or use Search sessions to find a transcript. Use the mode button in the composer for transcription, translation or local chat. The plus button offers audio attachment and JSON import. Search Commands or Settings for a mode by name to choose it directly. Speech to English asks before moving from Local to Hosted. Switching does not submit audio. Selecting Local in that mode returns to Transcribe and keeps the draft. Settings searches existing controls for service, account, devices, sharing, history, appearance and local models. Search either Commands or Settings for “credits history”, “daily limit” or “earn credits” to go directly to the ledger or contribution options. Compact headers use the menu, page or chat, and sliders icons. Refresh and Quit remain searchable.
 
 In Slint, New chat opens a fresh session in Chat. New session starts in Transcribe. Commands and Settings both call the font picker Reading font. Search ranks exact titles before partial labels and related terms. Try “open file”, “translate to English” or “JTech login”. Search “privacy” to distinguish Hosted privacy (diagnostics and model sharing) from Sharing settings (local recordings).

@@ -1401,7 +1401,7 @@ export component AppWindow inherits Window {
                                     background: self.audio-row ? Theme.surface : msg.mine ? Theme.accent : Theme.tile;
                                     border-width: self.audio-row ? 1px : 0px; border-color: Theme.line; border-radius: 17px;
                                     private property <bool> rtl: root.rtl(msg.body);
-                                    private property <bool> pickable: !msg.mine && (root.correcting || (msg.timed && root.ready && root.file == ""));
+                                    private property <bool> pickable: !msg.mine && (root.correcting || (msg.timed && Transport.playing && root.playing-message == i - 1 && root.ready && root.file == ""));
                                     private property <bool> note: msg.mine && msg.cached && msg.note.duration != "";
                                     preferred-width: self.note ? min(stage.width * 0.9, 416px) : min(stage.width * 0.75, 760px, bubble.preferred-width + 32px);
                                     horizontal-stretch: 0;
@@ -1447,6 +1447,9 @@ export component AppWindow inherits Window {
                                         line-height: text-line.preferred-height;
                                     }
                                     over := TouchArea {
+                                        accessible-role: button;
+                                        accessible-label: msg.body;
+                                        accessible-action-default => { root.touched = root.touched == i ? -1 : i; }
                                         mouse-cursor: pointer;
                                         clicked => {
                                             root.touched = root.touched == i ? -1 : i;
@@ -1503,13 +1506,6 @@ export component AppWindow inherits Window {
                                             tap => { message-box.options = !message-box.options; }
                                         }
                                     }
-                                }
-                                if !msg.mine && root.ready && root.file == "": Chip {
-                                    width: 44px; height: 44px; label: "•••";
-                                    hint: root.touched == i ? "Hide actions" : "Message actions";
-                                    fill: root.touched == i ? Theme.tile : transparent;
-                                    tint: root.touched == i ? Theme.accent : Theme.soft;
-                                    tap => { root.touched = root.touched == i ? -1 : i; }
                                 }
                                 if !msg.mine: Rectangle { horizontal-stretch: 1; }
                             }
