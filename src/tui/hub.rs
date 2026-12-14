@@ -101,6 +101,8 @@ impl Drop for Hub {
 enum Reply {
     Audio(Vec<u8>),
     SignedOut,
+    // Desktop only: Android builds sign in through the Android app.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     LocalLogout,
     UnknownBalance,
     Balance(String, i64),
@@ -108,6 +110,7 @@ enum Reply {
     Devices(Vec<client::devices::Device>),
     #[cfg(not(target_os = "android"))]
     LoginReturn(client::desktop::BrowserReturn),
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Archive(client::Archive),
     Clip(client::Clip),
     Message(String),
