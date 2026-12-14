@@ -104,7 +104,7 @@ impl State {
             report(u, self.apply(u, result));
             return;
         }
-        let active = u.get_service() == "Hosted" && u.get_mode() != "Chat";
+        let active = u.get_service() == "Hosted";
         let watch = &mut self.balance;
         if watch.hosted != active {
             watch.hosted = active;

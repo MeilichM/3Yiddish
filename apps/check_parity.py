@@ -178,9 +178,11 @@ for path in ("src/hosted.rs", "src/tui/hub.rs", "apps/src/lib.rs"):
         errors.append(f"Move Worker calls out of {path} into crates/client")
 # A standalone command or an unused adapter cannot substitute for TUI routing.
 for path, hooks in {
-    "src/tui.rs": ("hub.init(", "hub::input(", "hub::submit(", "hub::poll(", "hub::cancel("),
+    "src/tui.rs": ("LiveHost::selected(", "h.chunk(", "hub.init(", "hub::input(", "hub::submit(", "hub::poll(", "hub::cancel("),
     "src/tui/palette.rs": ("hub::commands(", "hub::choose("),
-    "src/tui/hub.rs": ("is_private()", "batch::handle(", "with_job_notice("),
+    "src/tui/voice.rs": ("hub::dictate(",),
+    "apps/src/lib.rs": ("client::dictate_audio(", "recording.hosted =", "self.balance.invalidate()"),
+    "src/tui/hub.rs": ("client::dictate_audio(", "is_private()", "batch::handle(", "with_job_notice("),
 }.items():
     for hook in hooks:
         if hook not in read(path):
@@ -260,7 +262,7 @@ if not all(needle in dictation for needle in ('"dictate", "--managed"', '"--key"
 if "Helper::start(" not in read("apps/src/dictation.rs") or "dictate::run_managed(" not in read("src/main.rs"):
     errors.append("Keep dictation wired in the CLI and desktop app")
 if "Dictate into draft" not in read("apps/src/lib.rs"):
-    errors.append("Keep local draft dictation available on Android and desktop")
+    errors.append("Keep draft dictation available on Android and desktop")
 tools = read("apps/src/tools.rs")
 conversion = read("apps/src/quantize.rs")
 model_actions = variants(body(read("src/main.rs"), "enum ModelAction {"))

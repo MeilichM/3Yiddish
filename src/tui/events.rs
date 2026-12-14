@@ -133,6 +133,24 @@ pub(super) fn apply(
                 Err(error) => state.notice = plain_alert(&error),
             }
         }
+        Update::Dictated(result) => {
+            state.busy = false;
+            if state.hub.hosted {
+                state.hub.refresh();
+            }
+            match result {
+                Ok(text) => {
+                    if !state.input.is_empty() && !state.input.ends_with(char::is_whitespace) {
+                        state.input.push(' ');
+                    }
+                    state.input.push_str(&clean(&text));
+                    state.editor = Default::default();
+                    state.notice = "Dictation added to draft".into();
+                }
+                Err(error) => state.notice = plain_alert(&error),
+            }
+            state.notice_since = None;
+        }
         Update::LiveChunk {
             generation,
             kind,
@@ -160,7 +178,9 @@ pub(super) fn apply(
                         sync_live_bubble(state);
                     }
                     Err(error) => {
-                        if let Some(live) = &mut state.live {
+                        if state.live_host.is_some() {
+                            archive_live(state);
+                        } else if let Some(live) = &mut state.live {
                             live.in_flight = false;
                         }
                         state.notice = plain_alert(&error);

@@ -406,7 +406,7 @@ fn confirm_speech_service(u: &AppWindow) {
     panel(
         u,
         "Use Hosted?",
-        "Speech to English uses credits. Audio leaves this device only when you send it.",
+        "Speech to English uses credits. Live streams audio while recording. Regular recordings upload when sent.",
         "",
         &["Switch to Hosted", "Keep current mode"],
     );
@@ -661,7 +661,7 @@ impl State {
             }
             .into(),
         );
-        if s.chatting || s.local {
+        if s.local {
             use_local_service(u);
         } else {
             u.set_service("Hosted".into());
@@ -680,12 +680,15 @@ impl State {
         if s.draft.is_empty() {
             s.private_draft = false;
         }
-        // Chat always uses Local. Keep the other side's routing independent.
+        // Local chat never changes the speech service selected for this session.
+        let local = u.get_service() == "Local";
+        if s.local != local {
+            s.local = local;
+            changed = true;
+        }
         if !s.chatting {
-            let local = u.get_service() == "Local";
             let mode = u.get_mode();
-            if local != s.local || mode.as_str() != s.transcription {
-                s.local = local;
+            if mode.as_str() != s.transcription {
                 s.transcription = mode.to_string();
                 changed = true;
             }
@@ -1404,6 +1407,9 @@ impl State {
                 u.set_live(false);
                 u.set_recording(false);
                 self.archive_live(u);
+                if error.is::<client::SessionExpired>() {
+                    self.balance.expired(u);
+                }
                 u.warn(error.to_string().into());
             }
         }
@@ -1428,6 +1434,9 @@ impl State {
         let Some(mut capture) = self.capture.take() else {
             return;
         };
+        if capture.hosted.is_some() {
+            self.balance.invalidate();
+        }
         u.set_finishing_live(false);
         capture.live.finalize_on_stop();
         let full = capture.live.display_text();
@@ -1470,12 +1479,22 @@ impl State {
             return;
         };
         let local = self.local.clone();
+        let route = capture.hosted.clone();
+        let is_final = matches!(
+            capture.request,
+            Some((live::LiveChunkKind::Final { .. }, _, _))
+        );
         let (tx, reply) = tokio::sync::oneshot::channel();
         let task = self.rt.spawn(async move {
             let result = async {
                 let samples = pcm.into_iter().map(|s| (s * 32768.) as i16).collect();
                 let bytes = audio::wav(16000, samples)?;
-                let response = local.audio("live.wav", bytes, None, false).await?;
+                let response = if let Some((h, english)) = route {
+                    h.live_chunk("live.wav", bytes, english, is_final, None)
+                        .await?
+                } else {
+                    local.audio("live.wav", bytes, None, false).await?
+                };
                 ensure!(response["text"].is_string(), "Missing live transcript");
                 Ok(response)
             }
@@ -1671,12 +1690,15 @@ impl State {
         } else if std::mem::take(&mut self.dictation.draft) {
             u.set_dictating(false);
             let local = self.local.clone();
+            let host = self.dictation.hosted.take();
             let data = audio::wav(rate, samples)?;
+            if host.is_some() {
+                self.balance.invalidate();
+            }
             self.response_job(u, "Transcribing", async move {
-                let response = local.audio("dictation.wav", data, None, false).await?;
-                let text = client::field(&response, "text")?.trim();
-                ensure!(!text.is_empty(), "No speech detected");
-                Ok(Update::Draft(text.to_owned()))
+                Ok(Update::Draft(
+                    client::dictate_audio(host.as_ref(), &local, data).await?,
+                ))
             });
         } else if u.get_live() {
             u.set_live(false);
@@ -2381,7 +2403,10 @@ impl State {
                 self.command(u, "Sessions")?;
             }
             "New session" | "New chat" => {
-                self.sessions.push(Session::default());
+                self.sessions.push(Session {
+                    local: u.get_service() == "Local",
+                    ..Default::default()
+                });
                 let side = if c == "New chat" {
                     "chat"
                 } else {
@@ -2534,24 +2559,12 @@ impl State {
                     self.live_view(u, c == "Live Reader");
                     return Ok(());
                 }
-                if live && u.get_service() != "Local" {
-                    panel(
-                        u,
-                        if c == "Live Reader" {
-                            "Live Reader"
-                        } else {
-                            "Live Captions"
-                        },
-                        "Start on-device AI first if it’s off. Neither view uses credits.",
-                        "",
-                        if c == "Live Reader" {
-                            &["Use local reader", "Local engine"]
-                        } else {
-                            &["Use local captions", "Use local reader", "Local engine"]
-                        },
-                    );
-                    return Ok(());
-                }
+                let mut host = if (live || c == "Dictate into draft") && u.get_service() == "Hosted"
+                {
+                    Some(hosted()?)
+                } else {
+                    None
+                };
                 #[cfg(target_os = "android")]
                 ensure!(!self.paused, "Return to the app to record");
                 #[cfg(target_os = "android")]
@@ -2598,29 +2611,23 @@ impl State {
                     Err(error) => return Err(error),
                 };
                 if live {
-                    self.capture = Some(capture::Capture::new(mic.rate));
+                    let mut recording = capture::Capture::new(mic.rate);
+                    recording.hosted = host
+                        .take()
+                        .map(|h| (std::sync::Arc::new(h), u.get_mode() == "Speech to English"));
+                    self.capture = Some(recording);
                     u.set_live_label("● Live".into());
                 }
                 self.mic = Some(mic);
                 u.set_recording(true);
 
+                self.dictation.hosted = host;
                 self.dictation.draft = c == "Dictate into draft";
                 u.set_dictating(self.dictation.draft);
                 u.set_live(live);
                 if live {
                     self.live_view(u, c == "Live Reader");
                 }
-            }
-            "Use local captions" | "Use local reader" => {
-                use_local_service(u);
-                self.command(
-                    u,
-                    if c.ends_with("reader") {
-                        "Live Reader"
-                    } else {
-                        "Live"
-                    },
-                )?
             }
             "Send" => {
                 self.feed = Default::default();
@@ -3438,6 +3445,7 @@ fn hosted_dialogs_preserve_unsent_input() -> Result<()> {
     state.command(&u, "Local")?;
     u.set_draft("audio draft".into());
     state.command(&u, "New session")?;
+    assert_eq!(u.get_service(), "Local");
     assert_eq!(u.get_session_names().row_count(), 2);
     assert_eq!(u.get_session_index(), 1);
     state.command(&u, "Session 1")?;
@@ -3466,6 +3474,11 @@ fn hosted_dialogs_preserve_unsent_input() -> Result<()> {
     }
     state.command(&u, "Switch to Hosted")?;
     assert_eq!(u.get_mode(), "Speech to English");
+    assert_eq!(u.get_service(), "Hosted");
+    assert_eq!(visible_draft(&u), "audio draft");
+    state.command(&u, "Local chat")?;
+    assert_eq!(u.get_service(), "Hosted");
+    state.command(&u, "Speech to English")?;
     assert_eq!(u.get_service(), "Hosted");
     assert_eq!(visible_draft(&u), "audio draft");
     state.palette(&u, "Commands", "private note");

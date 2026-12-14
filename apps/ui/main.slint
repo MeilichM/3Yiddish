@@ -38,8 +38,6 @@ global DialogArt {
     private property <image> empty;
     // Keep command identifiers separate from the text presented to users.
     public pure function action-label(name: string) -> string {
-        if name == "Use local reader" { return "Live Reader"; }
-        if name == "Use local captions" { return "Live Captions"; }
         if name == "Local engine" { return "On-device AI"; }
         if name == "Start engine" { return "Start on-device AI"; }
         if name == "Stop engine" { return "Stop on-device AI"; }
@@ -78,7 +76,7 @@ global DialogArt {
         if name == "Sharing" { return @image-url("icons/dialog/share.svg"); }
         if name == "Local history" || name == "Sessions" { return @image-url("icons/dialog/history.svg"); }
         if name == "Phone link" { return @image-url("icons/desktop/phone.svg"); }
-        if name == "Live Reader" || name == "Live Captions" || name == "Use local reader" || name == "Use local captions" { return @image-url("icons/desktop/live.svg"); }
+        if name == "Live Reader" || name == "Live Captions" { return @image-url("icons/desktop/live.svg"); }
         if name == "Enable auto-download" || name == "Download update" || name == "Save package" || name == "Review update" || name == "Install update" || name == "Terminal session" || name == "Save a copy" || name == "Save session" || name == "Export" || name == "Download model" || name == "Save on this device" { return @image-url("icons/desktop/download.svg"); }
         if name == "Play clip" || name == "Start batch" { return @image-url("icons/desktop/play.svg"); }
         if name == "Submit correction" || name == "Save changes" { return @image-url("icons/desktop/check.svg"); }
@@ -1861,7 +1859,7 @@ export component AppWindow inherits Window {
                             x: parent.half; width: parent.half; border-radius: 22px; active: root.ready;
                             tint: voice-switch.to-live ? Theme.page : Theme.text;
                             label: composer.compact ? "" : "Live"; relaxed: true;
-                            art: @image-url("icons/desktop/live.svg"); hint: "On-device captions · hold for Live Reader";
+                            art: @image-url("icons/desktop/live.svg"); hint: root.service == "Hosted" ? "Hosted Live · uses credits · hold for Live Reader" : "On-device captions · hold for Live Reader";
                             can-hold: true; hold => { root.command("Live Reader"); }
                             tap => { root.command("Live"); }
                             slide-release(pos) => { if pos >= -voice-switch.half && pos < 0px { root.command("Record"); } }
@@ -2338,11 +2336,9 @@ export component AppWindow inherits Window {
                                     item == "Diagnostics" && root.panel == "Chat settings" ? "Check the local AI service" :
                                     item == "Clear chat context" ? "Keep messages but start fresh for the next reply" :
                                     item == "Last reply JSON" ? "Inspect the local model response" :
-                                    item == "Use local reader" ? "Show large, animated words full screen" :
-                                    item == "Use local captions" ? "Show speech as scrolling text" :
                                     item == "Local engine" ? "Start, stop or configure speech recognition" :
                                     root.panel == "Contribute" ? (item == "Correct a clip" ? "Listen to 30 seconds and fix the text" : item == "Choose ZIP" ? "Submit recordings for review" : "Manage local recording preferences") :
-                                    root.panel == "Service" ? (item == "Hosted" ? "Process online using credits" : item == "Local" ? "Use a model on this device" : "") :
+                                    root.panel == "Service" ? (item == "Hosted" ? "Live streams audio. Dictation uploads on stop. Both use credits." : item == "Local" ? "Use a model on this device" : "") :
                                     root.panel != "Mode" ? "" :
                                     item == "Transcribe" ? "Speech to text in the same language" :
                                     item == "Speech to English" ? "Translate spoken Yiddish" :

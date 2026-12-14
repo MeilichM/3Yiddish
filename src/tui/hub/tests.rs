@@ -173,20 +173,51 @@ async fn interrupted_login_cannot_apply_late_result() {
 }
 
 #[test]
-fn live_requires_a_local_choice_before_opening_the_microphone() {
-    for reader in [true, false] {
+fn signed_out_microphone_actions_keep_hosted_and_leave_mic_closed() {
+    for action in 0..3 {
         let mut s = screen();
-        if reader {
-            super::super::reader::toggle(&mut s, false)
-        } else {
-            start_live(&mut s, false)
+        match action {
+            0 => super::super::reader::toggle(&mut s, false),
+            1 => start_live(&mut s, false),
+            _ => choose(&mut s, Dictate),
         }
-        assert!(s.live.is_none() && s.hub.hosted);
-        assert!(render(&mut s, 80, 24).0.contains("local service"));
-        press(&mut s, KeyCode::Enter);
-        assert!(!s.hub.hosted);
-        assert_eq!(s.pending_key, Some(KeyCode::F(if reader { 9 } else { 11 })));
+        assert!(s.live.is_none() && s.recording.is_none() && s.hub.hosted);
+        assert!(render(&mut s, 80, 24).0.contains("Sign in"));
     }
+}
+
+#[test]
+fn chat_keeps_the_speech_route_and_drafts() {
+    let mut s = screen();
+    s.hub.account = Some(("example".into(), Some(1)));
+    s.input = "draft".into();
+    choose(&mut s, Speech);
+    choose(&mut s, LocalChat);
+    assert!(s.chat && s.hub.hosted && s.hub.speech);
+    choose(&mut s, English);
+    assert!(!s.chat && s.hub.hosted && !s.hub.speech);
+    assert_eq!(s.input, "draft");
+    choose(&mut s, Local);
+    choose(&mut s, Yiddish);
+    assert!(!s.hub.hosted);
+    choose(&mut s, Speech);
+    assert!(!s.hub.hosted && s.hub.opened());
+    choose(&mut s, ConfirmSpeech);
+    assert!(LiveHost::selected(&s).unwrap().english);
+}
+
+#[test]
+fn dictated_text_stays_in_the_current_draft() {
+    let mut s = screen();
+    s.hub.hosted = false;
+    s.busy = true;
+    s.input = "existing".into();
+    s.other_input = "other".into();
+    let (tx, _) = mpsc::unbounded_channel();
+    events::apply(&mut s, Update::Dictated(Ok("שלום".into())), &tx);
+    assert_eq!(s.input, "existing שלום");
+    assert_eq!(s.other_input, "other");
+    assert!(s.plain_log.is_empty() && !s.busy);
 }
 
 #[test]

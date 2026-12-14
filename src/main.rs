@@ -162,6 +162,9 @@ enum Command {
         /// Return English from a hosted recording.
         #[arg(long, requires = "hosted")]
         speech_en: bool,
+        /// Submit each short clip as one paid Hosted Live final (maximum 2 MiB).
+        #[arg(long, requires = "hosted", conflicts_with = "private_note")]
+        live_chunk: bool,
         /// Exclude these recordings from hosted model sharing and transcript storage.
         #[arg(long, requires = "hosted")]
         private_note: bool,

@@ -57,6 +57,13 @@ fn broker_credits_jobs_and_contributions() -> Result<()> {
         .into_iter();
         let mut expected_login = ["locked", "offline", "once"].into_iter();
         let mut expected_bearer = "";
+        let mut chunks = [
+            ("stt", "false", "1000"),
+            ("speech_en", "true", "999"),
+            ("stt", "true", "1000"),
+            ("stt", "true", "1000"),
+        ]
+        .into_iter();
         for (route, status, reply) in [
             ("POST /api/v1/auth/exchange", 200, r#"{"token":"3y_tok_locked"}"#),
             ("POST /api/v1/auth/revoke", 204, ""),
@@ -109,6 +116,22 @@ fn broker_credits_jobs_and_contributions() -> Result<()> {
                 200,
                 r#"{"jtech_username":"fixture","balance_credits":12,"daily_audio_limit_min":15,"entries":[{"delta":-5,"balance_after":12,"created_at":1704067200,"reason":"stt_hold"},{"delta":15,"balance_after":17,"created_at":1704067100,"reason":"correction_reward"}]}"#,
             ),
+            (
+                "POST /api/v1/live/chunk",
+                200,
+                r#"{"status":"completed","text":"","balance_credits":12}"#,
+            ),
+            (
+                "POST /api/v1/live/chunk",
+                200,
+                r#"{"status":"completed","text":"hello","words":[],"audio_ms":999,"credits_charged":1,"balance_credits":11}"#,
+            ),
+            (
+                "POST /api/v1/live/chunk",
+                200,
+                r#"{"status":"completed","text":"שלום"}"#,
+            ),
+            ("POST /api/v1/live/chunk", 503, ""),
             (
                 "POST /api/v1/transcribe",
                 202,
@@ -248,7 +271,9 @@ fn broker_credits_jobs_and_contributions() -> Result<()> {
                 .parse()?;
             let mut bytes = vec![0; n];
             reader.read_exact(&mut bytes)?;
-            let body = if route == "POST /api/v1/transcribe" && status == 202 {
+            let body = if route == "POST /api/v1/live/chunk"
+                || (route == "POST /api/v1/transcribe" && status == 202)
+            {
                 String::from_utf8_lossy(&bytes).into_owned()
             } else {
                 String::from_utf8(bytes)?
@@ -270,6 +295,13 @@ fn broker_credits_jobs_and_contributions() -> Result<()> {
                             params["challenge"]
                         );
                     }
+                }
+                "POST /api/v1/live/chunk" => {
+                    let (mode, last, ms) = chunks.next().unwrap();
+                    for (name, value) in [("mode", mode), ("final", last), ("duration_ms", ms)] {
+                        assert!(body.contains(&format!("name=\"{name}\"\r\n\r\n{value}\r\n")));
+                    }
+                    assert!(body.contains("name=\"file\"; filename=\"") && body.contains("RIFF"));
                 }
                 "POST /api/v1/transcribe" if status == 202 => {
                     assert!(
@@ -353,6 +385,14 @@ fn broker_credits_jobs_and_contributions() -> Result<()> {
             assert_eq!(ledger.entries[1].balance_after, 17);
             let (notice, queued) = std::sync::mpsc::channel();
             let hosted = hosted.with_job_notice(notice);
+            let clip = || wav::sample(16_000,1,16_000);
+            assert!(hosted.live_chunk("empty.wav", vec![], false,true,None).await.is_err());
+            assert!(hosted.live_chunk("large.wav", vec![0;LIVE_LIMIT+1], false,true,None).await.is_err());
+            assert_eq!(hosted.live_chunk("live.wav", clip(), false,false,None).await?["text"], "");
+            assert_eq!(hosted.live_chunk("live.wav", clip(), true,true,Some(999)).await?["balance_credits"], 11);
+            let local = LocalService::loopback()?;
+            assert_eq!(dictate_audio(Some(&hosted),&local,clip()).await?, "שלום");
+            assert!(dictate_audio(Some(&hosted),&local,clip()).await.unwrap_err().to_string().contains("503"));
             assert_eq!(
                 hosted
                     .transcribe("sample.wav", wav::sample(48_000, 1, 48_000), false, false)

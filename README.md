@@ -22,7 +22,7 @@ a transcript or subtitles.
 
 | Choose | What you need |
 | --- | --- |
-| **Hosted** | Sign in with JTech Forums and use credits. Availability depends on the hosted service. |
+| **Hosted** | Sign in with JTech Forums and use credits. Live Captions, Live Reader and draft dictation use this service when selected. |
 | **On-device** | A configured local engine and compatible model. Live Captions and Live Reader run locally. |
 
 ### Desktop and Android

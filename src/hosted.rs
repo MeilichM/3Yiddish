@@ -224,6 +224,7 @@ pub async fn dispatch(cmd: &Command) -> Result<bool> {
         Transcribe {
             files,
             speech_en,
+            live_chunk,
             private_note,
             output,
             json,
@@ -231,9 +232,15 @@ pub async fn dispatch(cmd: &Command) -> Result<bool> {
         } => {
             write_results(files, output.as_ref(), async |path| {
                 let (name, bytes) = file(path, false)?;
-                let v = hosted
-                    .transcribe(&name, bytes, *speech_en, *private_note)
-                    .await?;
+                let v = if *live_chunk {
+                    hosted
+                        .live_chunk(&name, bytes, *speech_en, true, None)
+                        .await?
+                } else {
+                    hosted
+                        .transcribe(&name, bytes, *speech_en, *private_note)
+                        .await?
+                };
                 Ok(if *json {
                     v.to_string()
                 } else {

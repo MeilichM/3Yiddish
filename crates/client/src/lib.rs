@@ -60,6 +60,7 @@ pub const TERMINAL_SHARING: &str = "What you transcribe here, your recordings an
 pub const MODEL: &str = "3Yiddish Frontier v3 — MameLoshn";
 const API: &str = "https://yiddish.tripleu.org/api";
 pub const ZIP_LIMIT: u64 = 250 * 1024 * 1024;
+pub const LIVE_LIMIT: usize = 2 * 1024 * 1024;
 pub const LIMIT: u64 = 25 * 1024 * 1024;
 
 pub fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
@@ -837,6 +838,42 @@ impl Hosted {
         )
         .await
     }
+    /// A billable final must never be replayed automatically after an ambiguous failure.
+    pub async fn live_chunk(
+        &self,
+        name: &str,
+        bytes: Vec<u8>,
+        speech_en: bool,
+        is_final: bool,
+        duration_ms: Option<u64>,
+    ) -> Result<Value> {
+        ensure!(
+            !bytes.is_empty() && bytes.len() <= LIVE_LIMIT,
+            "Live audio must be nonempty and at most 2 MiB"
+        );
+        let mut form = multipart::Form::new()
+            .text("mode", if speech_en { "speech_en" } else { "stt" })
+            .text("final", is_final.to_string());
+        if let Some(ms) = duration_ms.or_else(|| wav::duration_ms(&bytes)) {
+            form = form.text("duration_ms", ms.to_string());
+        }
+        let form = form.part(
+            "file",
+            multipart::Part::bytes(bytes).file_name(name.to_owned()),
+        );
+        let value = request(
+            self.post("live/chunk")
+                .timeout(Duration::from_secs(30))
+                .multipart(form),
+        )
+        .await?;
+        ensure!(
+            value["status"] == "completed" && value["text"].is_string(),
+            "Incomplete hosted live transcript"
+        );
+        Ok(value)
+    }
+
     pub async fn transcribe(
         &self,
         name: &str,
@@ -872,6 +909,25 @@ impl Hosted {
         )
         .await
     }
+}
+
+/// Longer dictation uses a single Private Note job instead of splitting speech mid-word.
+pub async fn dictate_audio(
+    host: Option<&Hosted>,
+    local: &LocalService,
+    bytes: Vec<u8>,
+) -> Result<String> {
+    let response = match host {
+        Some(h) if bytes.len() <= LIVE_LIMIT => {
+            h.live_chunk("dictation.wav", bytes, false, true, None)
+                .await?
+        }
+        Some(h) => h.transcribe("dictation.wav", bytes, false, true).await?,
+        None => local.audio("dictation.wav", bytes, None, false).await?,
+    };
+    let text = field(&response, "text")?.trim();
+    ensure!(!text.is_empty(), "No speech detected");
+    Ok(text.to_owned())
 }
 
 pub const ANDROID_CALLBACK: &str = "threeyiddish://auth/callback";
