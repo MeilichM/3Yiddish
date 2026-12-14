@@ -271,7 +271,22 @@ component Chip inherits Rectangle {
         label: !root.show-hint || root.hint == root.label ? "" : root.hint;
         activate => { root.tap(); }
     }
-    hit := TouchArea { enabled: root.active; mouse-cursor: pointer; pointer-event(e) => { if e.kind == PointerEventKind.down { root.held = false; } } clicked => { if !root.held { root.tap(); } } }
+    out property <bool> pressing: hit.pressed;
+    out property <length> pointer-x: hit.mouse-x;
+    callback slide-release(length);
+    hit := TouchArea {
+        enabled: root.active; mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.held = false; }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && !root.held
+                && self.mouse-y >= 0px && self.mouse-y < self.height
+                && (self.mouse-x < 0px || self.mouse-x >= self.width) {
+                root.held = true;
+                root.slide-release(self.mouse-x);
+            }
+        }
+        clicked => { if !root.held { root.tap(); } }
+    }
 }
 
 component MenuRow inherits Chip {
@@ -1709,17 +1724,21 @@ export component AppWindow inherits Window {
                     }
                 }
                 private property <bool> expanded: !root.processing && !Takes.active && root.file == "" && !root.recording && !root.live;
-                private property <length> editor-height: self.expanded ? clamp(input.preferred-height + 22px, 44px, max(46px,min(126px,keys.height * 0.25))) : 0px;
-                height: self.visible ? self.editor-height + (root.narrow ? 69px : 82px) : 0px;
+                private property <bool> compact: self.width < 540px;
+                private property <length> mode-width: compact ? 44px : 150px;
+                private property <length> voice-width: compact ? 88px : 148px;
+                private property <length> trailing: voice-width + (root.send ? 44px : 0px) + 6px;
+                private property <length> editor-height: self.expanded ? clamp(input.preferred-height + 18px, 44px, max(46px,min(126px,keys.height * 0.25))) : 0px;
+                height: self.visible ? (self.expanded ? self.editor-height + 24px : root.narrow ? 69px : 82px) : 0px;
                 if self.expanded: Rectangle {
-                    y: 2px; height: composer.editor-height + 58px;
-                    border-color: Theme.line; border-width: 1px; border-radius: 18px;
+                    x: 50px; width: parent.width - 50px; y: 2px; height: composer.editor-height + 10px;
+                    border-color: Theme.line; border-width: 1px; border-radius: 27px;
                     background: Theme.surface;
+                    Rectangle { x: composer.mode-width + 5px; width: 1px; height: 26px; background: Theme.line; }
                 }
                 Rectangle {
-                    visible: !root.processing; x: self.inset; y: composer.expanded ? 4px : 8px;
-                    private property <length> inset: composer.expanded ? 5px : 0px;
-                    width: parent.width - (composer.expanded ? 10px : root.own-take && root.ready && !Takes.active ? 96px : 48px);
+                    visible: !root.processing; x: composer.expanded ? 56px + composer.mode-width : 0px; y: composer.expanded ? 7px : 8px;
+                    width: composer.expanded ? max(1px, parent.width - self.x - composer.trailing) : parent.width - (root.own-take && root.ready && !Takes.active ? 96px : 48px);
                     height: composer.expanded ? composer.editor-height : 48px;
                     border-radius: 16px; background: composer.expanded ? transparent : Theme.tile;
                     if !Takes.active && root.file != "" && !root.recording: HorizontalLayout {
@@ -1774,13 +1793,13 @@ export component AppWindow inherits Window {
                         }
                     }
                     if !Takes.active && !root.recording && root.file == "" && ((root.draft == "" && root.composing == "") || !root.ready): Text {
-                        x: 16px; width: parent.width - 30px; color: Theme.soft; font-size: 14px; vertical-alignment: center; overflow: elide;
-                        text: root.mode == "Chat" ? "Message" : root.mode == "English to Yiddish" ? "Type English to translate" : root.mode == "Yiddish to English" ? "Type Yiddish to translate" : "Record audio or type Yiddish to translate";
+                        x: 6px; width: max(1px,parent.width - 10px); color: Theme.soft; font-size: 14px; vertical-alignment: center; overflow: elide;
+                        text: root.mode == "Chat" ? "Message" : composer.compact ? root.effective-mode : "Type or paste text";
                     }
                     draft-line := Text { visible: false; font-family: root.face(root.draft + root.composing); font-size: 16px; text: "א"; }
                     editor := Flickable {
                         visible: input.visible;
-                        x: 16px; y: 10px; width: parent.width - 30px; height: parent.height - 20px;
+                        x: 6px; y: 8px; width: max(1px, parent.width - 10px); height: parent.height - 16px;
                         content-width: self.width;
                         content-height: max(self.height, input.preferred-height);
                         interactive: self.content-height > self.height;
@@ -1810,30 +1829,58 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                HorizontalLayout {
-                    visible: !root.processing; y: composer.editor-height + (composer.expanded ? 7px : 8px); height: composer.expanded ? 44px : 48px; spacing: 4px;
-                    padding-left: composer.expanded ? 8px : 0px; padding-right: composer.expanded ? 8px : 0px;
-                    if composer.expanded: Chip { width: 44px; art: @image-url("icons/desktop/plus.svg"); tint: Theme.icon; hint: "Attach"; active: root.ready; tap => { root.flyout = "Attach"; } }
-                    if composer.expanded: Chip {
-                        width: min(root.send && root.document && composer.width >= 435px ? 194px : 130px, max(90px, composer.width - (composer.width >= 330px ? 201px : 166px)));
-                        border-radius: 10px; tint: Theme.icon; relaxed: true; chevron: true; icon-size: 18px;
-                        label: root.send && root.document && composer.width >= 435px ? root.effective-mode : root.effective-mode == "Speech to English" ? "Voice → EN" : root.effective-mode == "English to Yiddish" ? "EN → YI" : root.effective-mode == "Yiddish to English" ? "YI → EN" : root.effective-mode;
-                        art: composer.width < 325px ? DialogArt.icon("") : @image-url("icons/desktop/layers.svg");
-                        fill: Theme.tile; hint: root.effective-mode + " · Choose mode"; active: root.ready; tap => { root.command("Mode"); }
+                if composer.expanded: Rectangle {
+                    y: 7px + (composer.editor-height - 44px) / 2; height: 44px;
+                    Chip {
+                        x: 0px; width: 44px; border-radius: 22px; fill: Theme.tile;
+                        art: @image-url("icons/desktop/plus.svg"); tint: Theme.icon; hint: "Attach";
+                        active: root.ready; tap => { root.flyout = "Attach"; }
                     }
-                    Rectangle { horizontal-stretch: 1; }
-                    if composer.expanded && composer.width >= 330px: Chip {
-                        tint: Theme.text; relaxed: true; label: root.service == "Hosted" && composer.width > 410px ? "Live · local" : "Live"; art: @image-url("icons/desktop/live.svg"); hint: "On-device captions · hold for Live Reader";
-                        active: root.ready; can-hold: true; hold => { root.command("Live Reader"); } tap => { root.command("Live"); }
+                    Chip {
+                        x: 54px; width: composer.mode-width; border-radius: 22px;
+                        tint: Theme.icon; relaxed: true; chevron: true; icon-size: 18px;
+                        label: composer.compact ? "" : root.effective-mode == "Speech to English" ? "Voice → EN" : root.effective-mode == "English to Yiddish" ? "EN → YI" : root.effective-mode == "Yiddish to English" ? "YI → EN" : root.effective-mode;
+                        art: @image-url("icons/desktop/layers.svg");
+                        hint: root.effective-mode + " · Choose mode"; active: root.ready; tap => { root.command("Mode"); }
                     }
-                    if root.live || (composer.expanded && composer.width < 330px): Tool { hint: root.live ? (root.reader ? "Stop · hold for captions" : "Stop · hold for reader") : "On-device captions · hold for Live Reader"; active: root.live || root.ready; can-hold: true; hold => { root.command("Live Reader"); } icon: root.live ? "stop" : "live"; ink: root.live ? Theme.red : Theme.accent; tap => { root.command("Live"); } }
-                if root.own-take && root.ready && !Takes.active: Tool { icon: "mic"; hint: "Record again"; tap => { root.command("Record"); } }
-                if composer.expanded: Chip {
-                    width: 44px; border-radius: 11px; fill: Theme.accent; tint: Theme.page;
-                    hint: root.send ? (root.mode == "Chat" ? "Send" : root.effective-mode) : "Record"; active: root.ready;
-                    art: root.send ? @image-url("icons/desktop/send.svg") : @image-url("icons/desktop/mic.svg");
-                    tap => { root.command(root.send ? "Send" : "Record"); }
+                    if root.send: Chip {
+                        x: parent.width - composer.trailing; width: 44px; border-radius: 22px;
+                        hint: root.mode == "Chat" ? "Send" : root.effective-mode; active: root.ready;
+                        art: @image-url("icons/desktop/send.svg"); tap => { root.command("Send"); }
+                    }
+                    voice-switch := Rectangle {
+                        x: parent.width - self.width - 5px; width: composer.voice-width;
+                        height: 44px; border-radius: 22px; background: Theme.tile.mix(Theme.accent, 82%);
+                        private property <length> half: self.width / 2;
+                        private property <bool> to-live: mic.pressing ? mic.pointer-x >= half : captions.pressing ? captions.pointer-x >= 0px : captions.hot || captions.focused;
+                        Rectangle {
+                            x: voice-switch.to-live ? voice-switch.half : 0px; width: voice-switch.half;
+                            border-radius: 22px; background: Theme.accent;
+                            animate x { duration: 130ms; easing: ease-out; }
+                        }
+                        mic := Chip {
+                            x: 0px; width: parent.half; border-radius: 22px; active: root.ready;
+                            tint: voice-switch.to-live ? Theme.text : Theme.page;
+                            hint: "Record"; art: @image-url("icons/desktop/mic.svg");
+                            tap => { root.command("Record"); }
+                            slide-release(pos) => { if pos < voice-switch.width && pos >= voice-switch.half { root.command("Live"); } }
+                        }
+                        captions := Chip {
+                            x: parent.half; width: parent.half; border-radius: 22px; active: root.ready;
+                            tint: voice-switch.to-live ? Theme.page : Theme.text;
+                            label: composer.compact ? "" : "Live"; relaxed: true;
+                            art: @image-url("icons/desktop/live.svg"); hint: "On-device captions · hold for Live Reader";
+                            can-hold: true; hold => { root.command("Live Reader"); }
+                            tap => { root.command("Live"); }
+                            slide-release(pos) => { if pos >= -voice-switch.half && pos < 0px { root.command("Record"); } }
+                        }
+                    }
                 }
+                HorizontalLayout {
+                    visible: !root.processing && !composer.expanded; y: 8px; height: 48px; spacing: 4px;
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.live: Tool { hint: root.reader ? "Stop · hold for captions" : "Stop · hold for reader"; can-hold: true; hold => { root.command("Live Reader"); } icon: "stop"; ink: Theme.red; tap => { root.command("Live"); } }
+                if root.own-take && root.ready && !Takes.active: Tool { icon: "mic"; hint: "Record again"; tap => { root.command("Record"); } }
                 if !composer.expanded && !root.live: Tool {
                     hint: root.recording && !root.live ? "Stop" : root.send ? "Send" : "Record"; active: !root.busy && !root.live && !Takes.retry;
                     ink: root.send && root.ready ? Theme.accent : Theme.red;
