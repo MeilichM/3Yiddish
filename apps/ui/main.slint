@@ -1589,10 +1589,13 @@ export component AppWindow inherits Window {
                         opacity: (root.caption == "" ? 0.48 : 0.19) + 0.12 * sin(animation-tick() / 21ms * 1deg + i * 47deg);
                     }
                     if stage.shore > 0px: Rectangle {
-                        x: parent.width * 0.16 - self.width / 2; y: 1px;
-                        width: 38px; height: 38px;
-                        background: @radial-gradient(circle, Theme.accent.transparentize(0.78), transparent 69%);
-                        Image { width: 100%; height: 100%; source: @image-url("icons/crescent.svg"); colorize: Theme.accent; }
+                        x: parent.width * 0.16 - self.width / 2; y: 0px;
+                        width: 56px; height: 56px;
+                        background: @radial-gradient(circle, Theme.accent.transparentize(0.86), transparent 70%);
+                        Image {
+                            width: root.narrow ? 27px : 33px; height: self.width;
+                            source: @image-url("icons/crescent.svg"); colorize: Theme.icon;
+                        }
                     }
                     if stage.shore > 0px: Rectangle {
                         height: stage.shore; y: parent.height - self.height;
@@ -1633,17 +1636,28 @@ export component AppWindow inherits Window {
                             self.last-row = self.row-step;
                         }
                         vertical-stretch: 1;
-                        content-height: transcript.preferred-height;
-                        private property <length> line: max(1px, sample.preferred-height);
-                        sample := Text { visible: false; text: "א"; font-family: root.face(root.caption); font-size: transcript.font-size; }
-                        private property <int> lines: root.reader && transcript.text != "" ? round(transcript.preferred-height / line) : 0;
+                        // Reserve the fractional row below the last rule so following never crops the top row.
+                        content-height: transcript.preferred-height + (root.reader && self.visible-height >= self.line ? mod(self.visible-height, self.line) : 0px);
+                        // Slint rounds preferred-height up. Measure many rows for the
+                        // count only, then distribute the rules over the actual text block.
+                        sample := Text {
+                            private property <string> eight: "א\nא\nא\nא\nא\nא\nא\nא\n";
+                            private property <string> block: eight + eight + eight + eight;
+                            visible: false; text: block + block + block + block + "א";
+                            font-family: transcript.font-family; font-size: transcript.font-size;
+                            line-height-factor: transcript.line-height-factor;
+                        }
+                        private property <length> pitch: max(1px, sample.preferred-height / 129);
+                        private property <int> rows: max(1, round(transcript.preferred-height / pitch));
+                        private property <length> line: transcript.text == "" ? pitch : max(1px, transcript.preferred-height / rows);
+                        private property <int> lines: root.reader && transcript.text != "" ? rows : 0;
                         private property <duration> started: -1s;
                         changed lines => { started = animation-tick(); }
                         private property <float> remain: clamp(1 - (animation-tick() - started) / 260ms, 0, 1);
                         private property <int> first-line: max(0, floor(-self.content-y / line));
                         for offset in min(max(0, history.lines - history.first-line), ceil(history.visible-height / history.line) + 1): Rectangle {
                             private property <int> n: history.first-line + offset;
-                            height: 1px; y: (n + 1) * history.line - 1px;
+                            height: 1px; y: (n + 1) * history.line - self.height;
                             width: history.visible-width * (n + 1 == history.lines ? 1 - history.remain * history.remain * history.remain : 1);
                             x: history.visible-width - self.width; background: Theme.accent.transparentize(0.76);
                         }
@@ -1651,7 +1665,8 @@ export component AppWindow inherits Window {
                             width: history.visible-width; height: self.preferred-height; x: 0px; y: 0px;
                             horizontal-alignment: right;
                             text: root.reader && root.phase < 1 ? root.previous-caption : root.caption;
-                            font-family: root.face(root.caption); wrap: word-wrap; color: Theme.text;
+                            font-family: root.face(self.text); wrap: word-wrap; color: Theme.text;
+                            line-height-factor: root.reader ? 1.32 : 1;
                             font-size: root.narrow ? 21px : 25px;
                         }
                     }
