@@ -7092,7 +7092,7 @@ dependencies = [
 
 [[package]]
 name = "three-yiddish-desktop"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "ashpd",

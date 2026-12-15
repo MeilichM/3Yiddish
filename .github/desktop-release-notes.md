@@ -19,7 +19,11 @@ The [README](https://github.com/MeilichM/3Yiddish#get-it) shows how to get past 
 recording; the Frontier 7B speech model; push-to-talk that types Yiddish into any
 program (F9 by default); Contribute; light and dark mode.
 
-**New in 0.7.1:**
+**New in 0.7.2:** fixes for 0.7.1.
+- Transcribing works again: 0.7.1 answered "Could not hear anything" to every recording.
+- The Whisper- and Omnilingual-based models you already have are back in the model menu.
+
+**0.7.1:**
 - **Frontier 7B**, TripleU's new speech model: about 8.3 wrong words per 100. It is a 5.9 GB
   download, offered by the app; a graphics card makes it much faster. The Whisper- and
   Omnilingual-based models you already have stay, and can still be picked from the model menu.
