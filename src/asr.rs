@@ -335,15 +335,14 @@ impl Engine {
             return Ok(String::new());
         }
         let guard_on = std::env::var("THREE_YIDDISH_NO_SPEECH_GUARD").as_deref() != Ok("1");
-        if guard_on {
-            if !has_speech_acoustics(pcm) {
-                return Ok(String::new());
-            }
-            if let Some(vad) = &self.vad
-                && !vad.has_speech(pcm)
-            {
-                return Ok(String::new());
-            }
+        // Silero VAD (the model's vad.bin) decides whether anyone spoke. (Upstream 0.7.1 also
+        // had a hand-tuned hum check here; it took ordinary microphone speech for humming and
+        // threw every take away, so it is gone.)
+        if guard_on
+            && let Some(vad) = &self.vad
+            && !vad.has_speech(pcm)
+        {
+            return Ok(String::new());
         }
         let text = match &self.kind {
             Kind::Whisper(w) => w.transcribe(pcm, &preview),
@@ -540,69 +539,6 @@ const QUIET: f32 = 0.003;
 /// Does the recording rise above a silent room anywhere?
 pub(crate) fn loud_enough(pcm: &[f32]) -> bool {
     pcm.iter().any(|s| s.abs() >= QUIET)
-}
-
-/// Fast pure-Rust speech vs humming/click/tone acoustic gate on 16 kHz mono audio.
-/// Rejects clicks (< 120 ms active) and closed-lip humming/pure-tones that lack consonant/formant
-/// high-frequency energy.
-pub(crate) fn has_speech_acoustics(pcm: &[f32]) -> bool {
-    const FRAME_LEN: usize = 320; // 20 ms at 16 kHz
-    const MIN_ACTIVE_FRAMES: usize = 6; // >= 120 ms active energy
-    if !loud_enough(pcm) || pcm.len() < FRAME_LEN * MIN_ACTIVE_FRAMES {
-        return false;
-    }
-
-    let n_frames = pcm.len() / FRAME_LEN;
-    let mut frame_rms = Vec::with_capacity(n_frames);
-    let mut max_rms = 0.0f32;
-    for idx in 0..n_frames {
-        let fr = &pcm[idx * FRAME_LEN..(idx + 1) * FRAME_LEN];
-        let sum_sq: f32 = fr.iter().map(|&s| s * s).sum();
-        let rms = (sum_sq / FRAME_LEN as f32).sqrt();
-        if rms > max_rms {
-            max_rms = rms;
-        }
-        frame_rms.push(rms);
-    }
-
-    let active_thr = (0.15 * max_rms).max(0.006);
-    let mut hp_ratios = Vec::new();
-    let mut zcrs = Vec::new();
-    for (idx, &rms) in frame_rms.iter().enumerate() {
-        if rms < active_thr {
-            continue;
-        }
-        let fr = &pcm[idx * FRAME_LEN..(idx + 1) * FRAME_LEN];
-        let mut hp_sq = 0.0f32;
-        let mut crossings = 0usize;
-        for k in 1..FRAME_LEN {
-            let d = fr[k] - 0.95 * fr[k - 1];
-            hp_sq += d * d;
-            if (fr[k] < 0.0) != (fr[k - 1] < 0.0) {
-                crossings += 1;
-            }
-        }
-        let hp_rms = (hp_sq / (FRAME_LEN - 1) as f32).sqrt();
-        hp_ratios.push(hp_rms / (rms + 1e-8));
-        zcrs.push(crossings as f32 / (FRAME_LEN - 1) as f32);
-    }
-
-    if hp_ratios.len() < MIN_ACTIVE_FRAMES {
-        return false;
-    }
-
-    hp_ratios.sort_by(f32::total_cmp);
-    zcrs.sort_by(f32::total_cmp);
-    let mid = hp_ratios.len() / 2;
-    let p90_idx = (hp_ratios.len() * 9 / 10).min(hp_ratios.len() - 1);
-    let hp_med = hp_ratios[mid];
-    let hp_p90 = hp_ratios[p90_idx];
-    let zcr_med = zcrs[mid];
-    let zcr_p90 = zcrs[p90_idx];
-
-    let flat_hum = (hp_p90 < 0.245 && zcr_p90 < 0.082)
-        || (hp_med < 0.175 && zcr_med < 0.048 && hp_p90 < 0.260);
-    !flat_hum
 }
 
 /// whisper.cpp calls this before it picks each next piece of text.
@@ -964,46 +900,6 @@ mod tests {
         assert!(pcm.iter().map(|s| s.abs()).fold(0.0, f32::max) > 0.3);
         assert_eq!(decode(wav(&pcm).unwrap()).unwrap().len(), pcm.len());
         assert!(decode(b"not audio".to_vec()).is_err());
-    }
-
-    #[test]
-    fn speech_acoustics_rejects_silence_clicks_and_humming_but_keeps_speech() {
-        assert!(!has_speech_acoustics(&vec![0.0005; 32_000]));
-
-        // Single 40 ms knock inside 2 s of silence.
-        let mut click = vec![0.0f32; 32_000];
-        for (i, s) in click[8_000..8_640].iter_mut().enumerate() {
-            *s = (i as f32 * 0.45).sin() * 0.25;
-        }
-        assert!(!has_speech_acoustics(&click));
-
-        // Pure low-frequency closed-lip humming melody (140 Hz + 280 Hz + 420 Hz).
-        let hum: Vec<f32> = (0..32_000)
-            .map(|i| {
-                let t = i as f32 / 16_000.0;
-                0.04 * (2.0 * std::f32::consts::PI * 140.0 * t).sin()
-                    + 0.02 * (2.0 * std::f32::consts::PI * 280.0 * t).sin()
-                    + 0.01 * (2.0 * std::f32::consts::PI * 420.0 * t).sin()
-            })
-            .collect();
-        assert!(!has_speech_acoustics(&hum));
-
-        // Modulated speech-like signal (vowels alternating with higher-frequency consonants/fricatives).
-        let speech_like: Vec<f32> = (0..32_000)
-            .map(|i| {
-                let t = i as f32 / 16_000.0;
-                let voiced = 0.05 * (2.0 * std::f32::consts::PI * 160.0 * t).sin()
-                    + 0.04 * (2.0 * std::f32::consts::PI * 900.0 * t).sin();
-                let burst = if (i / 3_200) % 2 == 1 {
-                    0.06 * (2.0 * std::f32::consts::PI * 2_800.0 * t).sin()
-                        + 0.03 * (2.0 * std::f32::consts::PI * 4_100.0 * t).sin()
-                } else {
-                    0.0
-                };
-                voiced + burst
-            })
-            .collect();
-        assert!(has_speech_acoustics(&speech_like));
     }
 
     #[test]

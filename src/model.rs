@@ -152,6 +152,7 @@ fn listed(root: &Path) -> Vec<String> {
 pub fn installed(root: &Path) -> Vec<(String, String)> {
     let listed = listed(root);
     let now = std::fs::read_to_string(root.join("current")).unwrap_or_default();
+    let retired = retired_newest(root, &listed);
     let mut found: Vec<(String, String)> = std::fs::read_dir(root)
         .into_iter()
         .flatten()
@@ -163,7 +164,8 @@ pub fn installed(root: &Path) -> Vec<(String, String)> {
                 || !(listed.is_empty()
                     || manifest.local
                     || name == now.trim()
-                    || listed.contains(&name))
+                    || listed.contains(&name)
+                    || retired.contains(&name))
             {
                 return None;
             }
@@ -176,6 +178,21 @@ pub fn installed(root: &Path) -> Vec<(String, String)> {
         .collect();
     found.sort();
     found
+}
+
+/// A kind of model that is no longer published (Whisper and Omnilingual since Frontier): the
+/// newest version of it on disk, which stays switchable. A kind that is still published shows
+/// only its published version; its older ones are kept for Roll back alone.
+fn retired_newest(root: &Path, listed: &[String]) -> Vec<String> {
+    let kind_of = |version: &str| {
+        manifest_of(&root.join(version)).map(|m| m.engine.unwrap_or_else(|| "whisper".into()))
+    };
+    let published: Vec<String> = listed.iter().filter_map(|v| kind_of(v)).collect();
+    by_kind(root)
+        .into_iter()
+        .filter(|(kind, _)| !published.contains(kind))
+        .filter_map(|(_, versions)| versions.into_iter().next())
+        .collect()
 }
 
 /// Whether the active model was put here by hand (not the published one).
@@ -1227,6 +1244,14 @@ mod tests {
             cfg!(feature = "omni")
         );
         assert!(!root.join("previous").exists());
+        // ...and stays switchable: the menu offers it beside Frontier.
+        let shown: Vec<String> = installed(&root).into_iter().map(|(v, _)| v).collect();
+        assert!(shown.contains(&"2026.11.18".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"2026.12.11-frontier-v2".to_owned()));
+        assert_eq!(
+            shown.contains(&"2026.11.18-omni".to_owned()),
+            cfg!(feature = "omni")
+        );
 
         // `remove` refuses removing active model, and deletes inactive ones cleanly.
         assert!(remove(&root, "2026.12.11-frontier-v2").is_err());
