@@ -19,7 +19,7 @@ The [README](https://github.com/MeilichM/3Yiddish#download) shows how to get pas
 recording; the Frontier 7B speech model; push-to-talk that types Yiddish into any
 program (F9 by default); opt-in Contribute; light and dark mode.
 
-**New: 3Yiddish Desktop is now Shreiber.** Same app, new name, its own project.
+**New in 0.8.0: 3Yiddish Desktop is now Shreiber.** Same app, new name, its own project.
 - Updating replaces 3Yiddish Desktop with Shreiber. Your model, recordings and settings carry
   over, and so does starting at sign-in.
 - Push-to-talk pastes again in apps set to the Yiddish/Hebrew keyboard on Windows (the words

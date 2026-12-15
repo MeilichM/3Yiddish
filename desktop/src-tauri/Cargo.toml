@@ -1,6 +1,6 @@
 [package]
 name = "three-yiddish-desktop"
-version = "0.7.2"
+version = "0.8.0"
 description = "Shreiber: on-device Yiddish speech to text"
 edition = "2024"
 license = "CC-BY-NC-SA-4.0"
