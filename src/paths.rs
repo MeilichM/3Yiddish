@@ -1,4 +1,5 @@
-//! Where 3Yiddish keeps its files.
+//! Where the app keeps its files. The folder is still called `3yiddish`, so models
+//! downloaded by earlier versions are found.
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -11,13 +12,26 @@ static ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// (~/.local/share/3yiddish, %APPDATA%\3yiddish, ~/Library/Application Support/3yiddish),
 /// or the folder named in that folder's `home` file.
 pub fn home() -> Result<PathBuf> {
-    three_yiddish_client::privacy::resolve_home(|| {
-        let data = directories::ProjectDirs::from("", "", "3yiddish")
-            .context("No home folder for this user")?
-            .data_dir()
-            .to_path_buf();
-        Ok(data)
-    })
+    if let Some(h) = std::env::var_os("THREE_YIDDISH_HOME") {
+        return Ok(PathBuf::from(h));
+    }
+    let data = directories::ProjectDirs::from("", "", "3yiddish")
+        .context("No home folder for this user")?
+        .data_dir()
+        .to_path_buf();
+    let here = std::env::current_dir()?;
+    if here.join("state").is_dir() && here != data {
+        return Ok(here);
+    }
+    // A `home` file in the per-user folder points the app at another folder, e.g. a
+    // developer checkout, so it finds the same data from wherever it is started.
+    if let Ok(target) = std::fs::read_to_string(data.join("home")) {
+        let target = PathBuf::from(target.trim());
+        if target.join("state").is_dir() {
+            return Ok(target);
+        }
+    }
+    Ok(data)
 }
 
 /// Move into the home folder so every `state/...` path resolves there.
@@ -39,8 +53,7 @@ pub fn use_home() -> Result<PathBuf> {
     Ok(home)
 }
 
-/// `rel` inside the home folder: absolute after `use_home`, else relative to the current
-/// folder (the terminal app, which moved into the home folder with `enter_home`).
+/// `rel` inside the home folder: absolute after `use_home`, else relative to the current folder.
 pub fn at(rel: impl AsRef<Path>) -> PathBuf {
     match ROOT.get() {
         Some(root) => root.join(rel),
@@ -58,8 +71,7 @@ pub fn compute() -> PathBuf {
     at("state/compute")
 }
 
-/// Present where the playground (the phone benchmark) is switched on:
-/// `3yiddish playground on`.
+/// Present on the owner's machine, where Contribute builds the fixed benchmark set.
 pub fn playground_marker() -> PathBuf {
     at("state/playground-on")
 }
@@ -83,16 +95,6 @@ pub fn contributions() -> PathBuf {
 /// The playground's takes: `items.jsonl` and `audio/`. A held-out exam, never training data.
 pub fn free_bench() -> PathBuf {
     at("state/free-bench")
-}
-
-/// The code in the phone's pairing link (owner-only file).
-pub fn pair_code() -> PathBuf {
-    at("state/phone-pair-code")
-}
-
-/// The Tailscale HTTPS port a pairing set up, so it can be taken down after a crash.
-pub fn pair_serve() -> PathBuf {
-    at("state/phone-pair-serve")
 }
 
 /// The answer to "Share what you transcribe?": `yes` or `no`; no file means never asked.

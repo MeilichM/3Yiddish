@@ -12,7 +12,7 @@ use std::{
 use three_yiddish::{
     asr,
     freebench::{self, Store},
-    model, paths, phone,
+    model, paths,
     share::{self, Queue},
 };
 
@@ -43,10 +43,10 @@ pub(crate) struct Contribute {
 
 /// The owner's own set (a fixed number of takes, never sent) or a contributor's takes.
 fn store() -> Store {
-    Store::new(if phone::owner() { paths::free_bench() } else { paths::contributions() })
+    Store::new(if share::owner() { paths::free_bench() } else { paths::contributions() })
 }
 fn goal() -> usize {
-    if phone::owner() { freebench::GOAL } else { 0 }
+    if share::owner() { freebench::GOAL } else { 0 }
 }
 /// A take as the window gets it: the stored fields plus the draft split into words.
 fn shown(take: &freebench::Take) -> Value {
@@ -77,8 +77,8 @@ pub(crate) fn contribute_state(core: Shared) -> Out<Value> {
         store().load().map_err(fail)?
     };
     Ok(json!({
-        "accepted": phone::playground(),
-        "owner": phone::owner(),
+        "accepted": share::playground(),
+        "owner": share::owner(),
         "goal": goal(),
         "canSend": goal() == 0,
         "items": takes.iter().map(shown).collect::<Vec<_>>(),
@@ -98,11 +98,11 @@ pub(crate) fn contribute_set(on: bool) -> Out<Value> {
         nudge(false);
     } else {
         let _ = std::fs::remove_file(paths::contribute_accepted());
-        if !phone::owner() {
+        if !share::owner() {
             share::set(false).map_err(fail)?;
         }
     }
-    Ok(json!({"accepted": phone::playground(), "sharing": share::on()}))
+    Ok(json!({"accepted": share::playground(), "sharing": share::on()}))
 }
 
 /// Another idea, never the same one twice in a row.

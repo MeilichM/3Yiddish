@@ -82,7 +82,14 @@ impl Take {
             &self.sent,
         ))
         .expect("review fields are plain JSON");
-        three_yiddish_client::playground::revision(&data)
+        use sha2::{Digest, Sha256};
+        use std::fmt::Write;
+        let mut tag = String::from("\"");
+        for byte in Sha256::digest(&data) {
+            write!(tag, "{byte:02x}").unwrap();
+        }
+        tag.push('"');
+        tag
     }
 }
 

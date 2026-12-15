@@ -1,52 +1,29 @@
 [package]
 name = "three-yiddish"
-default-run = "3yiddish"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2024"
 publish = false
 license = "PolyForm-Noncommercial-1.0.0"
-description = "3Yiddish: modular local language, transcription and speech middleware"
-
-[[bin]]
-name = "3yiddish"
-path = "src/main.rs"
+description = "Shreiber's engine: on-device Yiddish speech to text"
 
 [dependencies]
-three-yiddish-client = { path = "crates/client" }
-qrcode = { version = "0.14", default-features = false }
-ratatui = "0.30"
-crossterm = "0.29"
-unicode-bidi = "0.3"
-unicode-segmentation = "1"
-unicode-width = "0.2"
-textwrap = "0.16"
 anyhow = "1"
-axum = { version = "0.8", features = ["multipart"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-clap = { version = "4", features = ["derive", "env"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "blocking"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-toml = "1.2"
-unicode-normalization = "0.1"
-uuid = { version = "1", features = ["v4"] }
 sha2 = "0.11"
 directories = "6"
+uuid = { version = "1", features = ["v4"] }
 whisper-rs = "0.16"
 ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-17"] }
 hound = "3.5"
 symphonia = { version = "0.6", features = ["all"] }
 opus-decoder = "0.1"
-self-replace = "1.5"
-ratatui-image = { version = "11.1.0", default-features = false }
-image = { version = "0.25", default-features = false }
-fontdue = { version = "0.9.5", default-features = false, features = ["std"] }
-rustybuzz = "0.20.1"
 
+# The Contribute tests stand up a fake relay.
 [dev-dependencies]
-http-body-util = "0.1"
-tower = { version = "0.5", features = ["util"] }
+axum = "0.8"
 
 [build-dependencies]
 cc = "1"
@@ -76,16 +53,9 @@ whisper-rs = { version = "0.16", features = ["metal"] }
 # capture device is often unavailable on PipeWire desktops.
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18", features = ["pulseaudio"] }
-rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
-# Global hold-to-talk key on Windows/macOS. Linux binds keys in the desktop instead, so the
-# Linux binary does not need X11 libraries at runtime.
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
-rdev = "0.5"
-
-# Speaker, microphone, key typing and clipboard on computers. Android (Termux) uses the
-# Termux:API commands instead.
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# Speaker, microphone, key typing and clipboard.
+[target.'cfg(any(windows, unix))'.dependencies]
 rodio = { version = "0.23", default-features = false, features = ["playback", "recording"] }
 enigo = "0.6"
 arboard = "3"

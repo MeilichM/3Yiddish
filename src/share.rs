@@ -14,6 +14,37 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+/// Is Contribute open here: switched on by the owner's marker file, or by someone who accepted
+/// the Contribute explanation in the app (its current text: an earlier one is shown the new
+/// one first, and their takes wait for them)?
+pub fn playground() -> bool {
+    owner() || accepted(&crate::paths::contribute_accepted())
+}
+/// The number of the Contribute explanation's text; raise it when what a contributor agrees
+/// to changes. 2: accepting also switches on sharing.
+pub const CONSENT: &str = "2";
+pub fn accepted(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|text| text.trim() == CONSENT)
+}
+
+/// The owner's own benchmark set (`state/playground-on`): a fixed number of takes, kept apart
+/// from what contributors record, and never shared.
+pub fn owner() -> bool {
+    crate::paths::playground_marker().exists()
+}
+
+/// Where contributors' takes go: TripleU613's small relay, which hands them to the project's
+/// dataset for review. `$THREE_YIDDISH_RELAY` names another one (tests).
+pub fn relay() -> String {
+    std::env::var("THREE_YIDDISH_RELAY")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| RELAY.to_owned())
+        .trim_end_matches('/')
+        .to_owned()
+}
+const RELAY: &str = "https://3yiddish.tripleu.org";
+
 /// What sharing sends, where it goes and what it is for: the words a yes is given to (the
 /// first-run question, the Sharing card and `3yiddish share on` all show them).
 pub const WHAT: &str = "What you transcribe here from now on, your recordings and files with \
@@ -57,18 +88,18 @@ pub fn answer() -> Option<bool> {
 /// Should the first-run question show: nobody answered it here, and this is not the owner's
 /// own computer (which never shares).
 pub fn ask() -> bool {
-    !crate::phone::owner() && answer().is_none()
+    !owner() && answer().is_none()
 }
 /// Sharing is switched on here.
 pub fn on() -> bool {
-    !crate::phone::owner() && answer() == Some(true)
+    !owner() && answer() == Some(true)
 }
 /// Is anything to be queued and sent: sharing is on, and this is not demo mode, which never
 /// sends anything unless a relay is named (the same rule as Send).
 pub fn active() -> bool {
     allowed(
         answer(),
-        crate::phone::owner(),
+        owner(),
         std::env::var_os("THREE_YIDDISH_DEMO").is_some(),
         std::env::var_os("THREE_YIDDISH_RELAY").is_some(),
     )
@@ -83,7 +114,7 @@ pub fn includes_app() -> bool {
 }
 
 pub fn include_app() -> Result<()> {
-    anyhow::ensure!(!crate::phone::owner(), "Owner mode never shares");
+    anyhow::ensure!(!owner(), "Owner mode never shares");
     std::fs::write(crate::paths::share(), "yes+app\n")?;
     Ok(())
 }
@@ -112,7 +143,7 @@ pub fn accept_contribute() -> Result<bool> {
         &crate::paths::contribute_accepted(),
         &crate::paths::share(),
         &Queue::here(),
-        crate::phone::owner(),
+        owner(),
     )
 }
 pub fn accept_contribute_at(
@@ -123,7 +154,7 @@ pub fn accept_contribute_at(
 ) -> Result<bool> {
     // Keep a separately granted local-app opt-in. If the sharing write
     // fails, do not leave a new contributor enrolled with partial settings.
-    std::fs::write(accepted, crate::phone::CONSENT)?;
+    std::fs::write(accepted, CONSENT)?;
     if !owner
         && answer_at(answer) != Some(true)
         && let Err(error) = set_at(answer, queue, true)
@@ -497,60 +528,6 @@ pub(crate) fn alive(pid: u32) -> bool {
     }
 }
 
-/// Where the logs go: the relay Send uses (`$THREE_YIDDISH_RELAY` names another one).
-pub fn relay() -> String {
-    crate::phone::relay()
-}
-
-/// Only the packaged app uses this bounded stdin protocol. No original paths.
-pub async fn receive_app() -> Result<()> {
-    use std::io::{BufRead, Read};
-    anyhow::ensure!(includes_app() && active(), "App sharing is off");
-    let mut reader = std::io::stdin().lock();
-    let mut header = String::new();
-    reader.by_ref().take(256 * 1024).read_line(&mut header)?;
-    anyhow::ensure!(header.ends_with('\n'), "Incomplete sharing header");
-    let meta: Value = serde_json::from_str(&header)?;
-    let mut data = Vec::new();
-    reader.take(MOST_AUDIO + 1).read_to_end(&mut data)?;
-    anyhow::ensure!(
-        meta["bytes"].as_u64() == Some(data.len() as u64),
-        "Incomplete audio"
-    );
-    let kind = if meta["recording"] == true {
-        "recording"
-    } else {
-        "file"
-    };
-    let result = if meta["failed"] == true {
-        Err("Local transcription failed".to_owned())
-    } else {
-        Ok(json!({"text":meta["text"], "model":meta["model"]}))
-    };
-    let details = facts(
-        kind,
-        wav_duration(&data, data.len() as u64),
-        Duration::from_millis(meta["ms"].as_u64().unwrap_or_default()),
-        meta["engine"].as_str(),
-        &result,
-    );
-    let queue = Queue::here();
-    anyhow::ensure!(includes_app() && active(), "App sharing is off");
-    queue.store(
-        meta["format"].as_str().unwrap_or_default(),
-        data.len() as u64,
-        details,
-        |path| {
-            std::fs::write(path, &data)?;
-            Ok(())
-        },
-    )?;
-    if queue.due(false) {
-        send(&queue, &relay(), false, active).await;
-    }
-    Ok(())
-}
-
 /// Queue one transcription the app made (when sharing is on), then send if a batch is due.
 /// Runs off the screen's thread.
 pub fn record(audio: &Path, facts: Value) {
@@ -631,7 +608,7 @@ pub(crate) mod tests {
         set_at(&answer, &queue, false).unwrap();
         assert!(accept_contribute_at(&accepted, &answer, &queue, false).unwrap());
         assert_eq!(answer_at(&answer), Some(true));
-        assert!(crate::phone::accepted(&accepted));
+        assert!(super::accepted(&accepted));
         std::fs::write(&answer, "yes+app\n").unwrap();
         assert!(accept_contribute_at(&accepted, &answer, &queue, false).unwrap());
         assert_eq!(std::fs::read_to_string(&answer).unwrap(), "yes+app\n");

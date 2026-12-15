@@ -8,7 +8,8 @@ on:
 permissions:
   contents: read
 jobs:
-  rust:
+  # The engine (speech models, microphone, typing into apps, Contribute).
+  engine:
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -31,32 +32,40 @@ jobs:
       - run: cargo +1.98.0 fmt --check
       - run: cargo +1.98.0 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.98.0 test --locked
+  # The desktop app itself, on all three systems: its window code is mostly per-system.
+  desktop:
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - if: runner.os == 'Linux'
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libasound2-dev cmake clang libgtk-layer-shell-dev
+      - run: rustup toolchain install 1.98.0 --profile minimal --component clippy
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-      - if: runner.os == 'Linux' && hashFiles('broker/test.mjs') != ''
-        name: Check login Worker offline
-        run: node --test broker/test.mjs
-      - if: runner.os == 'Linux'
-        run: node --test tests/phone.test.cjs
-      - if: runner.os == 'Linux'
-        run: python3 -m unittest discover -s tests -p "test_*.py"
-      - if: runner.os == 'Linux'
-        name: Installer syntax (sh)
-        run: |
-          sh -n install/install.sh
-          # macOS /bin/sh (bash 3.2) reads non-ASCII bytes after $var as part of its name.
-          if LC_ALL=C grep -n '[^ -~]' install/install.sh | grep -v '^[0-9]*:\s*#'; then echo 'install.sh: non-ASCII outside comments'; exit 1; fi
-      - if: runner.os == 'Windows'
-        name: Installer syntax (Windows PowerShell)
-        shell: powershell
-        run: |
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path install/install.ps1), [ref]$null, [ref]$errors) | Out-Null
-          if ($errors) { $errors | ForEach-Object { Write-Host $_ }; exit 1 }
-  # The graphics-card (Vulkan) builds that a release ships, compiled here so breakage shows
-  # before a tag. Same SDK setup as release.yml.
+      # The window's page: type-checked and built (the Rust side embeds the built page).
+      - run: npm ci && npm run build
+        working-directory: desktop
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/src-tauri/target
+          key: desktop-${{ runner.os }}-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+      - run: cargo +1.98.0 clippy --locked -- -D warnings
+        working-directory: desktop/src-tauri
+  # The graphics-card (Vulkan) engine that a release ships, compiled here so breakage shows
+  # before a tag. Same SDK setup as desktop-release.yml.
   vulkan:
     strategy:
       fail-fast: false
@@ -111,28 +120,4 @@ jobs:
             target
             C:\t
           key: rust-vulkan-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo +1.98.0 clippy --locked --bin 3yiddish --features vulkan -- -D warnings
-      # Runs the updater's tests as a Vulkan build. Linux only: the Windows machine has no
-      # graphics driver, so a Vulkan program cannot start there.
-      - if: runner.os == 'Linux'
-        run: cargo +1.98.0 test --locked --features vulkan --lib update
-  android:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install 1.98.0 --profile minimal --component clippy --target aarch64-linux-android && rustup default 1.98.0
-      - run: cargo install cargo-ndk --locked
-      - name: Clippy for Android (Termux)
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" GGML_NATIVE=OFF GGML_OPENMP=OFF
-          # Phones have no libc++_shared.so: point that name at the static C++ library, so the
-          # file carries it inside and needs only Android's own system libraries.
-          mkdir -p "$RUNNER_TEMP/cxx" && echo 'INPUT(-lc++_static -lc++abi)' > "$RUNNER_TEMP/cxx/libc++_shared.so"
-          export RUSTFLAGS="-L native=$RUNNER_TEMP/cxx"
-          cargo ndk -t arm64-v8a -P 24 clippy --locked --bin 3yiddish -- -D warnings
-          cargo ndk -t arm64-v8a -P 24 build --release --locked --bin 3yiddish
-          if readelf -d target/aarch64-linux-android/release/3yiddish | grep -E 'NEEDED' | grep -v -E 'lib(c|m|dl|log)\.so'; then
-            echo "The Android build needs a library phones do not have." >&2; exit 1
-          fi
+      - run: cargo +1.98.0 clippy --locked --lib --features vulkan -- -D warnings
