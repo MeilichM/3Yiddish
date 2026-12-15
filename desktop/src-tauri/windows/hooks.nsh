@@ -42,6 +42,10 @@
     ${If} ${FileExists} "$R0\uninstall.exe"
       ExecWait '"$R0\uninstall.exe" /S _?=$R0'
       Delete "$R0\uninstall.exe"
+      ; Older versions put the terminal program here too, which the uninstaller doesn't know.
+      ; Named files only: never a recursive delete of a folder read from the registry.
+      Delete "$R0\bin\3yiddish.exe"
+      RMDir "$R0\bin"
       RMDir "$R0"
     ${EndIf}
     ; Pinned to the taskbar or Start, the old shortcut now points nowhere.
