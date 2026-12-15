@@ -78,6 +78,39 @@ jobs:
           node-version: 20
       - run: npm ci
         working-directory: desktop
+      # The Mac app is signed with one self-signed certificate, always the same. macOS keeps a
+      # permission (Accessibility, the microphone) for "this identifier signed by this
+      # certificate", so it survives the Update button. Signed ad hoc ("-" in tauri.conf.json),
+      # each build is a stranger to macOS: the switches stay on but count for the old build,
+      # and push-to-talk only opens System Settings. No Apple account: Gatekeeper still asks on
+      # the first open, as before.
+      - if: runner.os == 'macOS'
+        name: Signing certificate (Mac)
+        shell: bash
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_SIGNING_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_SIGNING_CERT_PASSWORD }}
+        run: |
+          if [ -z "$MAC_CERT_P12" ]; then
+            echo "::warning::No MAC_SIGNING_CERT_P12 secret: the Mac app is signed ad hoc, and macOS forgets its permissions after each update."
+            [ "$GITHUB_REF_TYPE" != tag ] || exit 1
+            exit 0
+          fi
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kp=$(openssl rand -hex 16)
+          security create-keychain -p "$kp" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kp" "$kc"
+          printf '%s' "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kp" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          # Self-signed: trusted for code signing on this build machine only, so codesign takes it.
+          security find-certificate -c "3Yiddish Desktop Signing" -p "$kc" > "$RUNNER_TEMP/cert.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.pem"
+          security find-identity -v -p codesigning "$kc"
+          echo '{"bundle":{"macOS":{"signingIdentity":"3Yiddish Desktop Signing"}}}' > "$RUNNER_TEMP/mac.json"
       - name: Build
         if: runner.os != 'Windows'
         shell: bash
@@ -110,7 +143,18 @@ jobs:
             echo "{\"bundle\":{\"linux\":{\"appimage\":{\"files\":{\"/usr/lib/libgtk-layer-shell.so.0\":\"$layer\"}}}}}" > "$RUNNER_TEMP/linux.json"
             features="$features --config $RUNNER_TEMP/linux.json"
           fi
+          if [[ -f "$RUNNER_TEMP/mac.json" ]]; then
+            features="--config $RUNNER_TEMP/mac.json"
+          fi
           npx tauri build --bundles ${{ matrix.bundles }} $features
+          if [[ -f "$RUNNER_TEMP/mac.json" ]]; then
+            app=src-tauri/target/release/bundle/macos/3Yiddish.app
+            codesign --verify --deep --strict "$app"
+            codesign -dvv "$app" 2>&1 | grep -q "Authority=3Yiddish Desktop Signing" ||
+              { echo "The app was not signed with the certificate" >&2; exit 1; }
+            # What macOS ties the permissions to; it must stay the same from release to release.
+            codesign -d -r- "$app"
+          fi
       # Windows builds from PowerShell, and without Git's usr\bin on the PATH: its link.exe
       # (a coreutils tool) would be picked instead of MSVC's linker.
       - name: Build (Windows)
