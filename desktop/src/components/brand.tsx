@@ -1,17 +1,17 @@
 import { cn } from "@/lib/utils";
 
 /**
- * 3Yiddish's logo, from the terminal app (src/art.rs and assets/readme/logo.png): the pixel
- * wordmark, drawn here as crisp SVG from the same bitmaps.
+ * Shreiber's logo: the pixel wordmark (the same bitmaps as assets/readme/logo.svg), drawn as
+ * crisp SVG.
  */
 
 const GLYPHS: Record<string, string[]> = {
-  "3": ["####.", "....#", "....#", ".###.", "....#", "....#", "####."],
-  Y: ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
-  I: ["###", ".#.", ".#.", ".#.", ".#.", ".#.", "###"],
-  D: ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
   S: [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
   H: ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+  R: ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+  E: ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+  I: ["###", ".#.", ".#.", ".#.", ".#.", ".#.", "###"],
+  B: ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
 };
 
 /** The rows of a bitmap as runs of filled pixels, so each run is one rectangle. */
@@ -32,14 +32,14 @@ function runs(rows: string[], x0: number) {
   return out;
 }
 
-/** "3YIDDISH": the 3 in the brand red, the letters in the brand blue. */
-export function Wordmark({ className, title = "3Yiddish" }: { className?: string; title?: string }) {
-  const word = "3YIDDISH";
+/** "SHREIBER": the S in the brand red, the other letters in the brand blue. */
+export function Wordmark({ className, title = "Shreiber" }: { className?: string; title?: string }) {
+  const word = "SHREIBER";
   const parts: { x: number; y: number; w: number; red: boolean }[] = [];
   let x = 0;
   for (const letter of word) {
     const rows = GLYPHS[letter];
-    for (const r of runs(rows, x)) parts.push({ ...r, red: letter === "3" });
+    for (const r of runs(rows, x)) parts.push({ ...r, red: x === 0 });
     x += rows[0].length + 1;
   }
   const width = x - 1;

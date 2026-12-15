@@ -86,7 +86,7 @@ pub(crate) fn relaunch_if_updating() {
     if !RESTARTING.load(Ordering::SeqCst) {
         return;
     }
-    // .../3Yiddish.app/Contents/MacOS/3yiddish-desktop → .../3Yiddish.app
+    // .../Shreiber.app/Contents/MacOS/shreiber → .../Shreiber.app
     let bundle = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.ancestors().nth(3).map(|p| p.to_path_buf()));

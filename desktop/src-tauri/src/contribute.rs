@@ -1,7 +1,6 @@
-//! Contribute and sharing: the terminal app's playground (record a phrase in your own words,
-//! read what the model wrote, mark what is wrong, Send) in the desktop window. It keeps the
-//! same files and rules as the terminal app and the phone page (`freebench`, `phone`, `share`
-//! in the core), so takes and answers made in one show in the others.
+//! Contribute and sharing (off unless switched on): record a phrase in your own words, read
+//! what the model wrote, mark what is wrong, and Send the takes to the 3Yiddish project
+//! (TripleU613's relay). The files and rules are the engine's `freebench` and `share`.
 use crate::{Clip, Core, Out, Shared, fail, peaks};
 use serde_json::{Value, json};
 use std::{
@@ -16,8 +15,8 @@ use three_yiddish::{
     share::{self, Queue},
 };
 
-/// The Record screen's ideas: the phone page's list.
-const IDEAS: &str = include_str!("../../../assets/phone/ideas.txt");
+/// The Record screen's ideas, for anyone stuck for something to say.
+const IDEAS: &str = include_str!("../../../assets/contribute-ideas.txt");
 fn ideas() -> Vec<&'static str> {
     IDEAS
         .lines()
@@ -26,8 +25,8 @@ fn ideas() -> Vec<&'static str> {
         .collect()
 }
 
-/// The most takes in one request to the relay, and the most requests one Send makes (the
-/// terminal app's numbers).
+/// The most takes in one request to the relay, and the most requests one Send makes (what the
+/// relay expects).
 const SEND_MOST: usize = 20;
 const SEND_ROUNDS: usize = 10;
 
@@ -237,9 +236,9 @@ pub(crate) async fn take_clip(n: u32) -> Out<Clip> {
     .map_err(fail)?
 }
 
-/// Send: the reviewed takes not sent yet go to 3Yiddish under the name given; only what the
-/// person pressed Send for, and never the owner's own set. The terminal app's request, byte
-/// for byte (see `phone::send`).
+/// Send: the reviewed takes not sent yet go to the 3Yiddish project under the name given; only
+/// what the person pressed Send for, and never the owner's own set. The request is the one the
+/// relay expects, byte for byte.
 #[tauri::command]
 pub(crate) async fn send_takes(name: String, core: Shared<'_>) -> Out<Value> {
     if goal() != 0 {
@@ -329,8 +328,7 @@ async fn send_round(client: &reqwest::Client, name: &str, takes: &[freebench::Ta
 
 // ---- Sharing what is transcribed ----
 
-/// One transcription the app made, queued when sharing is on (the terminal app does the same
-/// for its chat), then sent in the background once a batch is due.
+/// One transcription the app made, queued when sharing is on, then sent in the background once a batch is due.
 pub(crate) fn shared(path: &Path, recorded: bool, took: Duration, engine: Option<&str>, result: &Result<String, String>) {
     if !share::active() {
         return;

@@ -24,7 +24,7 @@ static SHOWN: AtomicU64 = AtomicU64::new(0);
 /// not drawn again by its web view.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
-        .title("3Yiddish push-to-talk")
+        .title("Shreiber push-to-talk")
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)
         .decorations(false)
@@ -198,7 +198,7 @@ mod win {
 
             let page = window.gtk_window().ok()?.child()?;
             let pill = gtk::Window::new(gtk::WindowType::Toplevel);
-            pill.set_title("3Yiddish push-to-talk");
+            pill.set_title("Shreiber push-to-talk");
             if let Some(visual) = GtkWindowExt::screen(&pill).and_then(|s| s.rgba_visual()) {
                 pill.set_visual(Some(&visual));
             }

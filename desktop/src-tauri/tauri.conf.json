@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "3Yiddish",
+  "productName": "Shreiber",
   "identifier": "com.threeyiddish.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "3Yiddish",
+        "title": "Shreiber",
         "width": 880,
         "height": 820,
         "minWidth": 420,
@@ -46,7 +46,15 @@
     ],
     "linux": {
       "deb": {
-        "recommends": ["libgtk-layer-shell0"]
+        "recommends": ["libgtk-layer-shell0"],
+        "replaces": ["3yiddish"],
+        "conflicts": ["3yiddish"],
+        "provides": ["3yiddish"]
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
       }
     },
     "macOS": {
@@ -62,5 +70,5 @@
       "windows": { "installMode": "passive" }
     }
   },
-  "mainBinaryName": "3yiddish-desktop"
+  "mainBinaryName": "shreiber"
 }

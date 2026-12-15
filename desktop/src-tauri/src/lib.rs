@@ -1,4 +1,4 @@
-//! 3Yiddish desktop: a native window around the same Rust core the terminal app uses.
+//! Shreiber: Yiddish speech to text in a native window, on the engine in the repository root.
 //! Everything runs in this process: microphone, model download and transcription. No server,
 //! no terminal. Nothing is sent anywhere unless the person says yes to sharing or presses
 //! Send under Contribute (`contribute.rs`).
@@ -395,7 +395,7 @@ fn rollback_model(older: String, core: Shared) -> Out<()> {
 }
 
 /// Make one of the installed models the active one; returns its name. Nothing is deleted, and
-/// the one it replaces is what Roll back returns to (as with the terminal app's model switch).
+/// the one it replaces is what Roll back returns to (as with any model switch).
 #[tauri::command]
 fn switch_model(version: String, core: Shared) -> Out<String> {
     let root = paths::models();
@@ -734,8 +734,8 @@ fn shortcut_pause(paused: bool, app: AppHandle, core: Shared) -> Out<()> {
 fn set_tray_tooltip(app: &AppHandle, shortcut: Option<&str>) {
     if let Some(tray) = app.tray_by_id("main") {
         let tip = match shortcut {
-            Some(s) => format!("3Yiddish: hold {s} to talk"),
-            None => "3Yiddish".into(),
+            Some(s) => format!("Shreiber: hold {s} to talk"),
+            None => "Shreiber".into(),
         };
         let _ = tray.set_tooltip(Some(tip));
     }
@@ -747,12 +747,28 @@ fn autostart_get(app: AppHandle) -> bool {
     app.autolaunch().is_enabled().unwrap_or(false)
 }
 
-/// Start 3Yiddish (in the tray) when the person signs in, so push-to-talk is always there.
+/// Start Shreiber (in the tray) when the person signs in, so push-to-talk is always there.
 #[tauri::command]
 fn autostart_set(on: bool, app: AppHandle) -> Out<()> {
     use tauri_plugin_autostart::ManagerExt;
     let launcher = app.autolaunch();
     if on { launcher.enable() } else { launcher.disable() }.map_err(fail)
+}
+
+/// Shreiber was called 3Yiddish up to 0.7.2, and the system starts apps at sign-in by name: an
+/// entry under the old name (pointing at the old program) becomes Shreiber's. Windows moves it
+/// in the installer instead (windows/hooks.nsh).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn move_autostart(app: &AppHandle) {
+    use tauri_plugin_autostart::ManagerExt;
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
+    #[cfg(target_os = "macos")]
+    let old = home.join("Library/LaunchAgents/3Yiddish.plist");
+    #[cfg(target_os = "linux")]
+    let old = home.join(".config/autostart/3Yiddish.desktop");
+    if old.exists() && std::fs::remove_file(&old).is_ok() {
+        let _ = app.autolaunch().enable();
+    }
 }
 
 fn show_window(app: &AppHandle) {
@@ -774,23 +790,25 @@ fn hide_window(window: &tauri::Window) {
     let _ = window.app_handle().set_dock_visibility(false);
 }
 
-/// The menu bar icon on macOS: the logo's pixel "3Y" alone, as a template image (black on
-/// transparent; macOS draws it white or black to match the bar and the other icons). The
-/// icon is 18 points tall (36 pixels at 2x); like most menu bar icons the drawing is about
-/// 14 points of it, centred: each logo pixel is 4x4, so the 7 rows are 28 pixels, sharp.
+/// The menu bar icon on macOS: the app icon's pixel shin (ש) with its dot, as a template image
+/// (black on transparent; macOS draws it white or black to match the bar and the other icons).
+/// The icon is 18 points tall (36 pixels at 2x); like most menu bar icons the drawing is about
+/// 14 points of it, centred: each pixel is 3x3, so the 9 rows are 27 pixels, sharp.
 #[cfg(target_os = "macos")]
 fn menu_bar_icon() -> tauri::image::Image<'static> {
-    const ROWS: [&str; 7] = [
-        "####..#...#",
-        "....#.#...#",
-        "....#..#.#.",
-        ".###....#..",
-        "....#...#..",
-        "....#...#..",
-        "####....#..",
+    const ROWS: [&str; 9] = [
+        ".........#",
+        "..........",
+        "##..##..##",
+        ".#...#...#",
+        ".#...#...#",
+        ".#..#....#",
+        ".#.#.....#",
+        ".##.....#.",
+        ".#######..",
     ];
-    const CELL: usize = 4;
-    const TOP: usize = (36 - 7 * CELL) / 2;
+    const CELL: usize = 3;
+    const TOP: usize = (36 - ROWS.len() * CELL) / 2;
     let (w, h) = (ROWS[0].len() * CELL, 36);
     let mut rgba = vec![0u8; w * h * 4];
     for (r, row) in ROWS.iter().enumerate() {
@@ -810,10 +828,10 @@ fn menu_bar_icon() -> tauri::image::Image<'static> {
 
 /// The tray icon: it keeps push-to-talk reachable while the window is closed.
 fn tray(app: &tauri::App) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open 3Yiddish", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Shreiber", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("3Yiddish")
+        .tooltip("Shreiber")
         .menu(&Menu::with_items(app, &[&open, &quit])?)
         // macOS: a click opens the menu, as with the other menu bar icons. Elsewhere a
         // left click opens the window and the right click the menu.
@@ -847,15 +865,15 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // All of 3Yiddish's files (models, settings) live under its home folder, shared with the
-    // terminal app, so a model downloaded by either is used by both.
+    // All of the app's files (models, settings) live under its home folder, still called
+    // 3yiddish, so the models earlier versions downloaded are found.
     // On Linux it stays in the folder it was started from: see `paths::use_home`.
     #[cfg(target_os = "linux")]
     let home = paths::use_home();
     #[cfg(not(target_os = "linux"))]
     let home = paths::enter_home();
     if let Err(e) = home {
-        eprintln!("3Yiddish: cannot open its data folder: {e:#}");
+        eprintln!("Shreiber: cannot open its data folder: {e:#}");
     }
     tauri::Builder::default()
         // Opening the app again while it runs in the tray brings back its window instead of
@@ -874,6 +892,8 @@ pub fn run() {
         .manage(Arc::new(Core::default()))
         .setup(|app| {
             tray(app)?;
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            move_autostart(app.handle());
             // On Windows the header draws the window buttons itself (window-controls.tsx),
             // like the Mac's overlay title bar, so the system title bar goes. The shadow keeps
             // Windows 11's rounded corners and the edges for resizing.
@@ -962,7 +982,7 @@ pub fn run() {
             update::update_install,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building 3Yiddish")
+        .expect("error while building Shreiber")
         .run(|_app, event| {
             // macOS: opening the app again (Finder, Spotlight, Dock) while it runs in the menu
             // bar brings back its window.
@@ -970,7 +990,7 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = event {
                 show_window(_app);
             }
-            // Quitting: shared transcriptions still waiting go now (as the terminal app does).
+            // Quitting: shared transcriptions still waiting go now.
             if let tauri::RunEvent::Exit = event {
                 contribute::flush();
                 // macOS: AppKit's quit calls exit(), whose C++ static destructors include

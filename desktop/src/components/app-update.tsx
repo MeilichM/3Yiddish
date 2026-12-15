@@ -55,7 +55,7 @@ export function AppUpdate({ busy }: { busy: boolean }) {
         </Button>
       </TooltipTrigger>
       <TooltipContent>
-        {busy ? "Finish recording first" : `Version ${version} is ready: install it and restart 3Yiddish`}
+        {busy ? "Finish recording first" : `Version ${version} is ready: install it and restart Shreiber`}
       </TooltipContent>
     </Tooltip>
   );

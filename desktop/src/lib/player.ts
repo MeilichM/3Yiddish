@@ -17,7 +17,7 @@ export interface Playable {
 /**
  * On Linux the window's own audio goes through GStreamer, and without its audio plugins
  * (gst-plugins-good) pressing play takes the window down. There the app plays the file itself
- * (`play_*` in lib.rs), as the terminal app does. Mac and Windows play in the window.
+ * (`play_*` in lib.rs). Mac and Windows play in the window.
  */
 const native = navigator.userAgent.includes("Linux") && !navigator.userAgent.includes("Android");
 

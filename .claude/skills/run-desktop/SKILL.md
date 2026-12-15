@@ -1,6 +1,6 @@
 ---
 name: run-desktop
-description: Launch the 3Yiddish desktop app (Tauri, Windows) against a throwaway test home and drive it - click the header, switch models, CPU/GPU, paste a recording and read the transcription, take screenshots. Use to run, test or screenshot the desktop app.
+description: Launch the Shreiber desktop app (Tauri, Windows) against a throwaway test home and drive it - click the header, switch models, CPU/GPU, paste a recording and read the transcription, take screenshots. Use to run, test or screenshot the desktop app.
 ---
 
 # Run and drive the desktop app (Windows)
@@ -89,7 +89,7 @@ The `cmd` wrapper's exit does not take the app with it. Kill the tree:
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'tauri|vite' } | ForEach-Object { taskkill /PID $_.ProcessId /T /F }
-Get-Process 3yiddish-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process shreiber -ErrorAction SilentlyContinue | Stop-Process -Force
 ```
 
 `taskkill` may print `The process "<n>" not found` for processes the first tree kill already

@@ -162,7 +162,7 @@ export default function App() {
   }, []);
 
   // Contributing is off unless switched on in Settings; nothing about it is ever asked. (Sharing
-  // switched on in an earlier version, or in the terminal app, counts as on.)
+  // switched on in an earlier version counts as on.)
   useEffect(() => {
     api
       .contributeState()
@@ -551,7 +551,7 @@ export default function App() {
         type="button"
         onClick={() => !recording && setView("chat")}
         className="rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        aria-label="3Yiddish: back to Transcribe"
+        aria-label="Shreiber: back to Transcribe"
       >
         <Wordmark className="h-4" />
       </button>
@@ -776,7 +776,7 @@ export default function App() {
                 <h1 className="text-xl font-semibold tracking-tight">Say something in Yiddish</h1>
                 <p className="text-sm text-muted-foreground">
                   {sharing && !owner
-                    ? "Contribute is on: what you transcribe is sent to 3Yiddish. Switch it off in Settings."
+                    ? "Contribute is on: what you transcribe is sent to the 3Yiddish project. Switch it off in Settings."
                     : "Nothing leaves your computer."}
                 </p>
               </div>

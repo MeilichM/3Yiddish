@@ -38,7 +38,7 @@ export function SendDialog({
       <DialogContent className="gap-5 sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            Send {count} take{count === 1 ? "" : "s"} to 3Yiddish?
+            Send {count} take{count === 1 ? "" : "s"} to the 3Yiddish project?
           </DialogTitle>
           <DialogDescription className="leading-relaxed">
             The recordings and the text you fixed are used to test, and maybe later to improve,

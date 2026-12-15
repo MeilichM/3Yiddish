@@ -130,7 +130,7 @@ export function SettingsDialog({
             )}
             {about ? "About" : "Settings"}
           </DialogTitle>
-          <DialogDescription className="sr-only">{about ? "About 3Yiddish" : "3Yiddish settings"}</DialogDescription>
+          <DialogDescription className="sr-only">{about ? "About Shreiber" : "Shreiber settings"}</DialogDescription>
         </DialogHeader>
 
         {about ? (
@@ -160,7 +160,7 @@ export function SettingsDialog({
                 </Row>
                 <p className="-mt-1 px-4 pb-3 text-xs leading-relaxed text-muted-foreground">
                   Off: nothing leaves your computer. On: what you transcribe from now on, the
-                  recordings with their text and technical facts (no name), is sent to 3Yiddish to
+                  recordings with their text and technical facts (no name), is sent to the 3Yiddish project to
                   test and improve Yiddish speech to text; nothing from before is sent.
                 </p>
               </div>

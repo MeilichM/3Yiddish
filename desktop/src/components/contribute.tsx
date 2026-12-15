@@ -98,7 +98,7 @@ function StatusBadge({ status }: { status: Take["status"] }) {
 }
 
 /**
- * Contribute: the terminal app's playground in the window. Record a phrase in your own words,
+ * Contribute (opt-in). Record a phrase in your own words,
  * read what the model wrote, mark what it got wrong, and Send the takes when you have a few.
  */
 export function ContributeView({ ready }: { ready: boolean }) {

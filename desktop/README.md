@@ -1,29 +1,30 @@
-# 3Yiddish desktop
+# Shreiber: the desktop app
 
-The same 3Yiddish, in its own window instead of a terminal. Click the mic (or hold
-**Space**), speak, and the Yiddish appears. Click it to copy. Drop or paste a recording to
-transcribe it. Everything runs on your computer; nothing is sent anywhere.
+Click the mic (or hold **Space**), speak, and the Yiddish appears. Click it to copy. Drop or
+paste a recording to transcribe it. Everything runs on the computer; nothing is sent anywhere
+unless the person switches on Contribute.
 
 **Push-to-talk:** hold **F9** in any program, speak, let go, and the Yiddish is typed where
-your cursor is. Pick another key or combination (Ctrl+Shift+Y, Caps Lock, a mouse-keyboard
-macro key...) in **Settings** (the gear), or switch it off there. While it is on, closing
-the window keeps 3Yiddish in the tray so the shortcut keeps working; **Start with Windows**
-in Settings starts it there at sign-in.
+the cursor is. Another key or combination (Ctrl+Shift+Y, Caps Lock, a macro key...) can be
+picked in **Settings** (the gear), or push-to-talk switched off there. While it is on, closing
+the window keeps Shreiber in the tray so the shortcut keeps working; **Start with Windows** in
+Settings starts it there at sign-in.
 
-**Contribute** (top of the window) is the terminal app's playground: say something in your
-own words, read what the model wrote, click the words it got wrong and fix them, and press
-**Send** when you have a few. It shows what contributing means first and keeps the takes in
-the same place as the terminal app (`state/contributions/`). **Share transcriptions** in
-Settings is the terminal app's sharing: asked once, off unless you say yes.
+**Contribute** (opt-in, top of the window): say something in your own words, read what the
+model wrote, click the words it got wrong and fix them, and press **Send** when you have a
+few; the takes go to the 3Yiddish project. It explains what contributing means first and keeps
+the takes in `state/contributions/`.
 
-It is a [Tauri](https://tauri.app) app: the speech engine is the 3Yiddish Rust library in this
-repository (`../src`), called directly in the same process. The window is React with
+It is a [Tauri](https://tauri.app) app: the speech engine is the Rust library in this
+repository's root (`../src`), called directly in the same process. The window is React with
 [shadcn/ui](https://ui.shadcn.com) components; JavaScript is only used to build it, nothing
 extra is installed on the computer it runs on.
 
-The desktop app and the terminal app share their data folder, so a model downloaded by
-either one is used by both. The desktop app keeps its own recordings and settings in
-`state/desktop/` there.
+Data lives in the per-user folder `3yiddish` (the name from before the rename, kept so
+downloaded models are found): `%APPDATA%\3yiddish`, `~/Library/Application Support/3yiddish`
+or `~/.local/share/3yiddish`. The app's recordings and settings are in `state/desktop/` there.
+The app identifier stays `com.threeyiddish.desktop` for the same reason: macOS ties its
+permissions to it, and the updater and settings paths depend on it.
 
 ## Build it
 
@@ -34,7 +35,7 @@ You need Rust, Node.js 20+, and what whisper.cpp needs to compile: a C++ compile
 cd desktop
 npm install
 npm run tauri dev                         # run it while developing
-npm run tauri build                       # installers (Windows: .msi and setup .exe)
+npm run tauri build                       # installers (Windows: setup .exe)
 npm run tauri build -- --no-bundle        # just the program
 npm run tauri build -- --features vulkan  # graphics card build (Windows, Linux)
 ```
@@ -68,8 +69,10 @@ pip install --target $env:USERPROFILE\.ninja ninja
 - `src-tauri/src/lib.rs`: the Rust commands the window calls (microphone, transcribe, model
   download, GPU/CPU, tray, start at sign-in).
 - `src-tauri/src/ptt.rs`: push-to-talk (the global shortcut, record, transcribe, type).
-- `src-tauri/src/contribute.rs`: Contribute and sharing, on the core's `freebench`, `phone`
-  and `share`.
+- `src-tauri/src/contribute.rs`: Contribute and sharing, on the engine's `freebench` and
+  `share`.
+- `src-tauri/windows/hooks.nsh`: the Windows installer's step that replaces an installed
+  3Yiddish Desktop (the app's name up to 0.7.2).
 - `src/App.tsx`: the main screen. `src/components/`: voice notes, the composer, first-run
   setup, settings.
 - `src/components/ui/`: shadcn components (copied in, edit freely).

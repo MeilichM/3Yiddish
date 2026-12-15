@@ -148,7 +148,7 @@ jobs:
           fi
           npx tauri build --bundles ${{ matrix.bundles }} $features
           if [[ -f "$RUNNER_TEMP/mac.json" ]]; then
-            app=src-tauri/target/release/bundle/macos/3Yiddish.app
+            app=src-tauri/target/release/bundle/macos/Shreiber.app
             codesign --verify --deep --strict "$app"
             codesign -dvv "$app" 2>&1 | grep -q "Authority=3Yiddish Desktop Signing" ||
               { echo "The app was not signed with the certificate" >&2; exit 1; }
@@ -181,8 +181,8 @@ jobs:
               while read -r f; do
                 ext="${f##*.}"
                 case "${{ matrix.name }}" in
-                  windows-x64) to="3Yiddish-Desktop-windows-x64-setup.exe" ;;
-                  *) to="3Yiddish-Desktop-${{ matrix.name }}.$ext" ;;
+                  windows-x64) to="Shreiber-windows-x64-setup.exe" ;;
+                  *) to="Shreiber-${{ matrix.name }}.$ext" ;;
                 esac
                 cp "$f" "out/$to"
               done
@@ -190,8 +190,8 @@ jobs:
           # The app's Update button installs this on a Mac: the app itself, packed (the .dmg is
           # for a first install by hand).
           if [ "$RUNNER_OS" = macOS ]; then
-            COPYFILE_DISABLE=1 tar -czf "out/3Yiddish-Desktop-${{ matrix.name }}.app.tar.gz" \
-              -C desktop/src-tauri/target/release/bundle/macos 3Yiddish.app
+            COPYFILE_DISABLE=1 tar -czf "out/Shreiber-${{ matrix.name }}.app.tar.gz" \
+              -C desktop/src-tauri/target/release/bundle/macos Shreiber.app
           fi
           ls -la out
           test -n "$(ls out)"
@@ -235,7 +235,7 @@ jobs:
       - name: Windows and Linux are there
         shell: bash
         run: |
-          for f in 3Yiddish-Desktop-windows-x64-setup.exe 3Yiddish-Desktop-linux-x64.AppImage 3Yiddish-Desktop-linux-x64.deb; do
+          for f in Shreiber-windows-x64-setup.exe Shreiber-linux-x64.AppImage Shreiber-linux-x64.deb; do
             test -s "dist/$f" || { echo "missing $f" >&2; exit 1; }
           done
           ls dist/*macos* >/dev/null 2>&1 || echo "::warning::No Mac build: released without it. Re-run the failed Mac job to add it."
@@ -255,13 +255,13 @@ jobs:
             [ -e "dist/$2.sig" ] || { echo "missing signature for $2" >&2; exit 1; }
             platforms=$(jq --arg k "$1" --argjson e "$(entry "$2")" '. + {($k): $e}' <<<"$platforms")
           }
-          add windows-x86_64-nsis 3Yiddish-Desktop-windows-x64-setup.exe
-          add windows-x86_64 3Yiddish-Desktop-windows-x64-setup.exe
-          add darwin-aarch64-app 3Yiddish-Desktop-macos-apple-silicon.app.tar.gz
-          add darwin-aarch64 3Yiddish-Desktop-macos-apple-silicon.app.tar.gz
-          add linux-x86_64-appimage 3Yiddish-Desktop-linux-x64.AppImage
-          add linux-x86_64 3Yiddish-Desktop-linux-x64.AppImage
-          add linux-x86_64-deb 3Yiddish-Desktop-linux-x64.deb
+          add windows-x86_64-nsis Shreiber-windows-x64-setup.exe
+          add windows-x86_64 Shreiber-windows-x64-setup.exe
+          add darwin-aarch64-app Shreiber-macos-apple-silicon.app.tar.gz
+          add darwin-aarch64 Shreiber-macos-apple-silicon.app.tar.gz
+          add linux-x86_64-appimage Shreiber-linux-x64.AppImage
+          add linux-x86_64 Shreiber-linux-x64.AppImage
+          add linux-x86_64-deb Shreiber-linux-x64.deb
           jq -n --arg v "$v" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson p "$platforms" \
             '{version: $v, notes: "", pub_date: $date, platforms: $p}' > latest.json
           rm dist/*.sig
@@ -276,6 +276,6 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --title "3Yiddish Desktop $v" \
+            gh release create "$GITHUB_REF_NAME" dist/* --title "Shreiber $v" \
               --notes-file .github/desktop-release-notes.md --draft
           fi

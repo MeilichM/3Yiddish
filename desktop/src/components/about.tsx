@@ -1,4 +1,4 @@
-/** What 3Yiddish is built on (the repository's NOTICE, as of 0.7.1), and each one's license. */
+/** What Shreiber is built on (the repository's NOTICE), and each one's license. */
 const CREDITS: [name: string, license: string][] = [
   ["3Yiddish, © 2026 TripleU613", "PolyForm Noncommercial 1.0.0"],
   ["Meta Omnilingual ASR LLM 7B v2, © 2025 Meta Platforms, Inc. (the Frontier 7B model)", "Apache 2.0"],

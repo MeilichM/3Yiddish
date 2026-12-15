@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 
-/** Sizes as the terminal app gives them (a million bytes to the MB). */
+/** Sizes in MB of a million bytes, as model downloads give them. */
 export function mb(bytes: number) {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
@@ -43,7 +43,7 @@ export function ModelSetup({
             Nothing leaves your computer.
           </p>
           <p className="text-sm text-muted-foreground">
-            3Yiddish listens and writes right here, on this computer. Your recordings and what they
+            Shreiber listens and writes right here, on this computer. Your recordings and what they
             say are never sent anywhere, unless you yourself switch on sharing in Settings.
           </p>
         </div>
@@ -51,7 +51,7 @@ export function ModelSetup({
         <div className="flex flex-col gap-1.5">
           <h2 className="text-lg font-semibold tracking-tight">One step: the speech model</h2>
           <p className="text-sm text-muted-foreground">
-            To do that, 3Yiddish needs its speech model, Frontier 7B, about 5.9 GB, downloaded
+            To do that, Shreiber needs its speech model, Frontier 7B, about 5.9 GB, downloaded
             once. It is big: a good time for a coffee.
           </p>
         </div>

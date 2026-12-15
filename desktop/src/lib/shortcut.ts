@@ -114,7 +114,7 @@ export function parts(shortcut: string) {
 
 /**
  * A shortcut without modifiers on a key used for typing takes that key away from every other
- * program while 3Yiddish runs.
+ * program while Shreiber runs.
  */
 export function takesTypingKey(shortcut: string) {
   const all = shortcut.split("+");

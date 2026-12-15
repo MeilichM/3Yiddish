@@ -115,7 +115,7 @@ export function ShortcutPicker({
           <TooltipTrigger asChild>
             <TriangleAlert className="size-4 text-amber-500" aria-label="Warning" />
           </TooltipTrigger>
-          <TooltipContent className="max-w-56">This key won't type in other programs while 3Yiddish runs.</TooltipContent>
+          <TooltipContent className="max-w-56">This key won't type in other programs while Shreiber runs.</TooltipContent>
         </Tooltip>
       )}
       <button

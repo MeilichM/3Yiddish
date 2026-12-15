@@ -1,6 +1,6 @@
 import type { Mark, TakeStatus } from "@/lib/api";
 
-/** Why a span is marked: the phone page's list, in its order (assets/phone/app.js). */
+/** Why a span is marked, in the order the relay's reviewers expect. */
 export const REASONS: [string, string][] = [
   ["wrong", "Wrong word"],
   ["weird", "Weird"],
@@ -16,7 +16,7 @@ export const LABEL: Record<string, string> = {
   dropped: "Dropped word",
   custom: "Custom",
 };
-/** Each reason's color (the phone page's). */
+/** Each reason's color. */
 export const COLOR: Record<string, string> = {
   wrong: "#f0525f",
   weird: "#a56ff0",

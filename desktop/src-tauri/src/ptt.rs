@@ -460,7 +460,7 @@ mod wayland {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(e) = listen(&app, rx).await {
-                eprintln!("3Yiddish: push-to-talk through the desktop's shortcuts: {e}");
+                eprintln!("Shreiber: push-to-talk through the desktop's shortcuts: {e}");
                 let core = app.state::<Arc<Core>>();
                 *core.shortcut_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
                     "This desktop did not give push-to-talk a shortcut ({e}). \
@@ -484,7 +484,7 @@ mod wayland {
         if let Ok(id) = name.parse()
             && let Err(e) = ashpd::register_host_app(id).await
         {
-            eprintln!("3Yiddish: the desktop portal did not take the app's name: {e}");
+            eprintln!("Shreiber: the desktop portal did not take the app's name: {e}");
         }
         let portal = GlobalShortcuts::new().await?;
         let session = portal.create_session().await?;
@@ -527,7 +527,7 @@ mod wayland {
             _ => program,
         };
         let text = format!(
-            "[Desktop Entry]\nType=Application\nName=3Yiddish\nExec=\"{}\"\nIcon=3yiddish-desktop\nNoDisplay=true\n",
+            "[Desktop Entry]\nType=Application\nName=Shreiber\nExec=\"{}\"\nIcon=shreiber\nNoDisplay=true\n",
             exe.display()
         );
         let file = data.join("applications").join(format!("{id}.desktop"));
