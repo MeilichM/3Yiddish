@@ -1,6 +1,7 @@
-# 3Yiddish benchmark
+# Benchmark
 
-How good is it? Honest numbers.
+How good is it? Honest numbers. Shreiber runs the 3Yiddish project's speech models, so they
+are listed here as "3Yiddish".
 
 Not the best yet. We tested 22 Yiddish speech-to-text tools and models on 25 takes of free heimish
 speech (1,191 words): websites, programs and open models, paid and free.

@@ -1,25 +1,35 @@
-The 3Yiddish desktop app: talk Yiddish, get Yiddish text, on your own computer. Built on
-[3Yiddish](https://github.com/TripleU613/3Yiddish) 0.7.1 by TripleU613.
+Shreiber: speak Yiddish, get Yiddish text, entirely on your own computer. Free, with no account,
+no tokens and no credits. Built on [3Yiddish](https://github.com/TripleU613/3Yiddish) by TripleU613.
 
 **Which file?**
 
 | Computer | File |
 | --- | --- |
-| Windows | `3Yiddish-Desktop-windows-x64-setup.exe` |
-| Mac, Apple chip (M1 and newer) | `3Yiddish-Desktop-macos-apple-silicon.dmg` |
-| Linux | `3Yiddish-Desktop-linux-x64.AppImage`, or the `.deb` for Ubuntu/Debian/Mint |
+| Windows | `Shreiber-windows-x64-setup.exe` |
+| Mac, Apple chip (M1 and newer) | `Shreiber-macos-apple-silicon.dmg` |
+| Linux | `Shreiber-linux-x64.AppImage`, or the `.deb` for Ubuntu/Debian/Mint |
 
 Already have the app? It shows an **Update** button when a new version is out. The
 `.app.tar.gz` and `latest.json` files are for that button; there is no need to download them.
 
-The apps are not signed with a paid certificate yet, so Windows and macOS warn the first time.
-The [README](https://github.com/MeilichM/3Yiddish#get-it) shows how to get past that.
+The apps are not signed with a paid certificate, so Windows and macOS warn the first time.
+The [README](https://github.com/MeilichM/3Yiddish#download) shows how to get past that.
 
 **What's in it:** transcribe by talking (click the mic or hold Space) or by dropping in a
 recording; the Frontier 7B speech model; push-to-talk that types Yiddish into any
-program (F9 by default); Contribute; light and dark mode.
+program (F9 by default); opt-in Contribute; light and dark mode.
 
-**New in 0.7.2:** fixes for 0.7.1.
+**New: 3Yiddish Desktop is now Shreiber.** Same app, new name, its own project.
+- Updating replaces 3Yiddish Desktop with Shreiber. Your model, recordings and settings carry
+  over, and so does starting at sign-in.
+- Push-to-talk pastes again in apps set to the Yiddish/Hebrew keyboard on Windows (the words
+  went missing there).
+- Mac: the app now keeps its permissions across updates. Updating from 0.7.2 or older, macOS
+  may ask once more for the microphone and Accessibility; if push-to-talk keeps opening System
+  Settings, see the [README](https://github.com/MeilichM/3Yiddish#download) (Mac section).
+- New icon and logo.
+
+**0.7.2:** fixes for 0.7.1.
 - Transcribing works again: 0.7.1 answered "Could not hear anything" to every recording.
 - The Whisper- and Omnilingual-based models you already have are back in the model menu.
 
@@ -41,4 +51,4 @@ downloaded or running in the background for it. If you downloaded chat before, i
 
 **0.6.2 (Linux):** the AppImage and the .deb open instead of crashing at start, and push-to-talk
 works on Wayland desktops (KDE, GNOME 48+, Hyprland). Hyprland needs one line in its config: see
-the [README](https://github.com/MeilichM/3Yiddish#type-yiddish-anywhere-push-to-talk).
+the [README](https://github.com/MeilichM/3Yiddish#type-yiddish-anywhere).

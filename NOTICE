@@ -1,4 +1,7 @@
-3Yiddish
+Shreiber
+Shreiber is built on 3Yiddish (https://github.com/TripleU613/3Yiddish) by TripleU613,
+and is distributed under the same license.
+
 Required Notice: Copyright (c) 2026 TripleU613.
 First-party software is licensed under PolyForm Noncommercial 1.0.0 (see LICENSE).
 Contact Usher before commercial use. Separately licensed components, models,
@@ -40,9 +43,3 @@ Runtime libraries used in-process:
 
 The app runs the Omnilingual-based model with ONNX Runtime, MIT License,
 Copyright (c) Microsoft Corporation. See licenses/onnxruntime-MIT.txt.
-
-Live Reader embeds the unmodified Liberation Sans Bold font.
-Digitized data copyright (c) 2010 Google Corporation.
-Copyright (c) 2012 Red Hat, Inc.
-The font is distributed under the SIL Open Font License, Version 1.1.
-See assets/reader/OFL.txt.
