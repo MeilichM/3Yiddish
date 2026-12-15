@@ -393,7 +393,13 @@ fn type_on_desktop(text: &str) -> Result<()> {
     // under any layout, Hebrew/Yiddish included.
     #[cfg(target_os = "macos")]
     let v = Key::Other(9);
-    #[cfg(not(target_os = "macos"))]
+    // Windows: the V key itself (VK_V). Key::Unicode('v') is looked up in the layout of the
+    // app being typed into, and a Hebrew/Yiddish layout has no 'v', so enigo sent the letter
+    // as text and Ctrl + it pasted nothing: the words went missing whenever that app was on
+    // the Yiddish keyboard.
+    #[cfg(windows)]
+    let v = Key::V;
+    #[cfg(not(any(target_os = "macos", windows)))]
     let v = Key::Unicode('v');
     enigo
         .key(v, Direction::Click)
