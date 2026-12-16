@@ -66,7 +66,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIzQjlGMjczNDYwQTk0NDEKUldSQmxBcEdjL0s1c3p3OG9IZ01TMEprdGx2dEFJRVFoMDJZbVloV2R2S2lJYVgxb1B6bGZmOWgK",
-      "endpoints": ["https://github.com/MeilichM/3Yiddish/releases/latest/download/latest.json"],
+      "endpoints": ["https://github.com/MeilichM/Shreiber/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }
   },

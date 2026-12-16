@@ -13,7 +13,7 @@ Already have the app? It shows an **Update** button when a new version is out. T
 `.app.tar.gz` and `latest.json` files are for that button; there is no need to download them.
 
 The apps are not signed with a paid certificate, so Windows and macOS warn the first time.
-The [README](https://github.com/MeilichM/3Yiddish#download) shows how to get past that.
+The [README](https://github.com/MeilichM/Shreiber#download) shows how to get past that.
 
 **What's in it:** transcribe by talking (click the mic or hold Space) or by dropping in a
 recording; the Frontier 7B speech model; push-to-talk that types Yiddish into any
@@ -26,7 +26,7 @@ program (F9 by default); opt-in Contribute; light and dark mode.
   went missing there).
 - Mac: the app now keeps its permissions across updates. Updating from 0.7.2 or older, macOS
   may ask once more for the microphone and Accessibility; if push-to-talk keeps opening System
-  Settings, see the [README](https://github.com/MeilichM/3Yiddish#download) (Mac section).
+  Settings, see the [README](https://github.com/MeilichM/Shreiber#download) (Mac section).
 - New icon and logo.
 
 **0.7.2:** fixes for 0.7.1.
@@ -51,4 +51,4 @@ downloaded or running in the background for it. If you downloaded chat before, i
 
 **0.6.2 (Linux):** the AppImage and the .deb open instead of crashing at start, and push-to-talk
 works on Wayland desktops (KDE, GNOME 48+, Hyprland). Hyprland needs one line in its config: see
-the [README](https://github.com/MeilichM/3Yiddish#type-yiddish-anywhere).
+the [README](https://github.com/MeilichM/Shreiber#type-yiddish-anywhere).

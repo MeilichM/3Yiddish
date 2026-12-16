@@ -37,12 +37,12 @@
 
 | Your computer | Download |
 | --- | --- |
-| **Windows** 10 or 11 | [Shreiber-windows-x64-setup.exe](https://github.com/MeilichM/3Yiddish/releases/latest/download/Shreiber-windows-x64-setup.exe) |
-| **Mac** with Apple chip (M1 and newer) | [Shreiber-macos-apple-silicon.dmg](https://github.com/MeilichM/3Yiddish/releases/latest/download/Shreiber-macos-apple-silicon.dmg) |
-| **Linux** (any) | [Shreiber-linux-x64.AppImage](https://github.com/MeilichM/3Yiddish/releases/latest/download/Shreiber-linux-x64.AppImage) |
-| **Linux** (Ubuntu, Debian, Mint) | [Shreiber-linux-x64.deb](https://github.com/MeilichM/3Yiddish/releases/latest/download/Shreiber-linux-x64.deb) |
+| **Windows** 10 or 11 | [Shreiber-windows-x64-setup.exe](https://github.com/MeilichM/Shreiber/releases/latest/download/Shreiber-windows-x64-setup.exe) |
+| **Mac** with Apple chip (M1 and newer) | [Shreiber-macos-apple-silicon.dmg](https://github.com/MeilichM/Shreiber/releases/latest/download/Shreiber-macos-apple-silicon.dmg) |
+| **Linux** (any) | [Shreiber-linux-x64.AppImage](https://github.com/MeilichM/Shreiber/releases/latest/download/Shreiber-linux-x64.AppImage) |
+| **Linux** (Ubuntu, Debian, Mint) | [Shreiber-linux-x64.deb](https://github.com/MeilichM/Shreiber/releases/latest/download/Shreiber-linux-x64.deb) |
 
-Older versions and checksums are on the [releases page](https://github.com/MeilichM/3Yiddish/releases).
+Older versions and checksums are on the [releases page](https://github.com/MeilichM/Shreiber/releases).
 
 The first time you open it, Shreiber offers to download its speech model, **Frontier 7B**
 (about 5.9 GB, once). After that, everything happens on your computer.
