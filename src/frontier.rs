@@ -56,6 +56,26 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
+#[cfg(test)]
+unsafe extern "C" {
+    fn frontier_lex_selftest(
+        ylx_path: *const c_char,
+        err_buf: *mut c_char,
+        err_cap: usize,
+    ) -> c_int;
+    fn frontier_bpe_selftest(
+        tokens: *const *const c_char,
+        n_tokens: c_int,
+        merges: *const *const c_char,
+        n_merges: c_int,
+        sample_utf8: *const c_char,
+        out_utf8: *mut c_char,
+        out_cap: usize,
+        err_buf: *mut c_char,
+        err_cap: usize,
+    ) -> c_int;
+}
+
 struct Handle(NonNull<FrontierCtx>);
 
 // SAFETY: `FrontierCtx` guards all mutable graph/KV state with an internal `std::mutex`,
@@ -339,6 +359,15 @@ impl Engine {
 
     /// Transcribe 16 kHz mono float32 audio into UTF-8 Yiddish text, chunking audio >35s at pauses.
     pub fn transcribe(&self, pcm: &[f32]) -> Result<String> {
+        self.transcribe_progress(pcm, |_| {})
+    }
+
+    /// Transcribe like `transcribe`, showing the words so far after each chunk of long audio.
+    pub(crate) fn transcribe_progress(
+        &self,
+        pcm: &[f32],
+        preview: impl Fn(&str),
+    ) -> Result<String> {
         let ranges = split_long_audio(pcm);
         if ranges.is_empty() {
             return Ok(String::new());
@@ -382,6 +411,9 @@ impl Engine {
             let trimmed = text.trim();
             if !trimmed.is_empty() {
                 parts.push(trimmed.to_owned());
+                if multi {
+                    preview(&parts.join(" "));
+                }
             }
         }
         Ok(parts.join(" "))
@@ -451,5 +483,128 @@ mod tests {
 
         let err = quantize(missing, Path::new("/tmp/out.gguf"), "bad_preset", None).unwrap_err();
         assert!(err.to_string().contains("Unknown preset"));
+    }
+
+    #[test]
+    fn lexicon_3ylx_llama3_bpe_and_lk_bigram_selftest() {
+        let path = std::env::temp_dir().join(format!("3y-lex-{}.3ylx", uuid::Uuid::new_v4()));
+        // Build tiny sorted 3YLX v1 binary:
+        // 0: "איך" (cls=1 YIDDISH)
+        // 1: "באשטעל" (cls=1 YIDDISH — tests prefix+suffix stem: געבאשטעלט)
+        // 2: "הש\"ס" (cls=2 LK_ARAMAIC)
+        // 3: "סיום" (cls=2 LK_ARAMAIC), bigram (3 -> 2, bonus=3.5)
+        let words: &[(&str, u8, f32)] = &[
+            ("איך", 1, 9.0),
+            ("באשטעל", 1, 5.0),
+            ("הש\"ס", 2, 7.0),
+            ("סיום", 2, 7.5),
+        ];
+        let mut sorted: Vec<(&[u8], u8, f32)> = words
+            .iter()
+            .map(|(s, c, l)| (s.as_bytes(), *c, *l))
+            .collect();
+        sorted.sort_by(|a, b| a.0.cmp(b.0));
+
+        let id_of = |w: &str| -> u32 {
+            u32::try_from(sorted.iter().position(|x| x.0 == w.as_bytes()).unwrap()).unwrap()
+        };
+
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"3YLX");
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&u32::try_from(sorted.len()).unwrap().to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes()); // 1 LK bigram
+        for (wb, cls, lf) in &sorted {
+            buf.push(*cls);
+            buf.extend_from_slice(&lf.to_le_bytes());
+            buf.extend_from_slice(&u16::try_from(wb.len()).unwrap().to_le_bytes());
+            buf.extend_from_slice(wb);
+        }
+        buf.extend_from_slice(&id_of("סיום").to_le_bytes());
+        buf.extend_from_slice(&id_of("הש\"ס").to_le_bytes());
+        buf.extend_from_slice(&3.5f32.to_le_bytes());
+        std::fs::write(&path, &buf).unwrap();
+
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+        let mut err_buf = [0u8; 512];
+        let rc = unsafe {
+            frontier_lex_selftest(c_path.as_ptr(), err_buf.as_mut_ptr().cast(), err_buf.len())
+        };
+        std::fs::remove_file(&path).ok();
+        assert_eq!(rc, 0, "selftest failed: {}", c_err(&err_buf));
+    }
+
+    #[test]
+    fn bpe_encode_decode_roundtrip_selftest() {
+        fn gpt2_b2u(bytes: &[u8]) -> String {
+            let mut bs: Vec<u16> = (33..=126).chain(161..=172).chain(174..=255).collect();
+            let mut cs = bs.clone();
+            let mut extra = 0u16;
+            for b in 0..=255u16 {
+                if !bs.contains(&b) {
+                    bs.push(b);
+                    cs.push(256 + extra);
+                    extra += 1;
+                }
+            }
+            let mut out = String::new();
+            for &b in bytes {
+                let idx = bs.iter().position(|&x| x == u16::from(b)).unwrap();
+                out.push(char::from_u32(u32::from(cs[idx])).unwrap());
+            }
+            out
+        }
+
+        let mut tok_strings: Vec<String> = (0u8..=255u8).map(|b| gpt2_b2u(&[b])).collect();
+        let hell = gpt2_b2u(b"Hell");
+        let hello = gpt2_b2u(b"Hello");
+        let shalom = gpt2_b2u("שלום".as_bytes());
+        let world = gpt2_b2u(b" world");
+        tok_strings.push(hell.clone());
+        tok_strings.push(hello);
+        tok_strings.push(shalom.clone());
+        tok_strings.push(world);
+
+        let merge_strings = [
+            format!("{} {}", gpt2_b2u(b"He"), gpt2_b2u(b"ll")),
+            format!("{hell} {}", gpt2_b2u(b"o")),
+            format!(
+                "{} {}",
+                gpt2_b2u("של".as_bytes()),
+                gpt2_b2u("ום".as_bytes())
+            ),
+            format!("{} {}", gpt2_b2u(b" w"), gpt2_b2u(b"orld")),
+        ];
+
+        let c_toks: Vec<CString> = tok_strings
+            .iter()
+            .map(|s| CString::new(s.as_str()).unwrap())
+            .collect();
+        let tok_ptrs: Vec<*const c_char> = c_toks.iter().map(|c| c.as_ptr()).collect();
+        let c_merges: Vec<CString> = merge_strings
+            .iter()
+            .map(|s| CString::new(s.as_str()).unwrap())
+            .collect();
+        let merge_ptrs: Vec<*const c_char> = c_merges.iter().map(|c| c.as_ptr()).collect();
+
+        let sample = "שלום עליכם! Hello, world! I'm testing 1234.";
+        let c_sample = CString::new(sample).unwrap();
+        let mut out_buf = [0u8; 512];
+        let mut err_buf = [0u8; 512];
+        let rc = unsafe {
+            frontier_bpe_selftest(
+                tok_ptrs.as_ptr(),
+                c_int::try_from(tok_ptrs.len()).unwrap(),
+                merge_ptrs.as_ptr(),
+                c_int::try_from(merge_ptrs.len()).unwrap(),
+                c_sample.as_ptr(),
+                out_buf.as_mut_ptr().cast(),
+                out_buf.len(),
+                err_buf.as_mut_ptr().cast(),
+                err_buf.len(),
+            )
+        };
+        assert_eq!(rc, 0, "bpe selftest failed: {}", c_err(&err_buf));
+        assert_eq!(c_err(&out_buf), sample);
     }
 }

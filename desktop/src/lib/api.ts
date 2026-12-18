@@ -23,6 +23,8 @@ export interface Listed {
   /** Bytes a download takes (0 for one that is only on disk). */
   size: number;
   installed: boolean;
+  /** A word on what it is good at ("fast", "slow · best loshn koydesh"), when the catalog has one. */
+  tag?: string | null;
 }
 
 /** One kind of model on this computer, as Settings lists it. */

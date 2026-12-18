@@ -13,7 +13,7 @@ import { Progress } from "@/components/ui/progress";
 
 /** Sizes in MB of a million bytes, as model downloads give them. */
 export function mb(bytes: number) {
-  return `${Math.round(bytes / 1_000_000)} MB`;
+  return bytes >= 1_000_000_000 ? `${(bytes / 1_000_000_000).toFixed(1)} GB` : `${Math.round(bytes / 1_000_000)} MB`;
 }
 
 /** "our Omnilingual-based model" for a published model; a model put in by hand by its own name. */
@@ -121,6 +121,7 @@ export function DownloadModelDialog({
               <span className="font-medium">{name.charAt(0).toUpperCase() + name.slice(1)}</span>
               <span className="text-xs text-muted-foreground tabular-nums">
                 Version {model.version}
+                {model.tag && <> · {model.tag}</>}
                 {replaces && <> · you have {replaces}</>}
               </span>
             </div>

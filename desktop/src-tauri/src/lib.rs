@@ -184,6 +184,8 @@ struct Listed {
     label: String,
     size: u64,
     installed: bool,
+    /// A word on what it is good at ("fast", "slow"), from the catalog.
+    tag: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -325,13 +327,13 @@ async fn newer_model() -> bool {
 }
 
 /// Every model this computer can run, downloaded or not, the main one first. Without a
-/// connection, only what is on disk.
+/// connection, the models this build knows of, and what is on disk.
 #[tauri::command]
 async fn model_catalog() -> Vec<Listed> {
     tauri::async_runtime::spawn_blocking(|| {
         model::catalog(&paths::models())
             .into_iter()
-            .map(|l| Listed { version: l.version, label: l.label, size: l.size, installed: l.installed })
+            .map(|l| Listed { version: l.version, label: l.label, size: l.size, installed: l.installed, tag: l.tag })
             .collect()
     })
     .await

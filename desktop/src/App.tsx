@@ -417,9 +417,11 @@ export default function App() {
     }
   }
 
-  /** The newer version of the model in use: the catalog's model of the same kind, not here yet. */
+  /** The model to move to when the one in use is no longer published: the main published
+      model, when it is not here yet. The other published models are offered in the menu, not
+      as an update. */
   function newerOf(list: Listed[]) {
-    return list.find((m) => !m.installed && (m.label === "Omnilingual") === !!status?.cpuOnly) ?? null;
+    return list[0] && !list[0].installed ? list[0] : null;
   }
 
   /** Ask before downloading the newer model, saying which one and how big; without its details
@@ -609,6 +611,7 @@ export default function App() {
                         className="data-[state=checked]:bg-primary/[0.07] data-[state=checked]:font-medium data-[state=checked]:focus:bg-primary/10"
                       >
                         {m.label}
+                        {m.tag && <span className="text-xs font-normal text-muted-foreground">{m.tag}</span>}
                         {m.label !== m.version && (
                           <span className="ms-auto ps-3 text-xs font-normal text-muted-foreground tabular-nums">{m.version}</span>
                         )}
@@ -621,6 +624,7 @@ export default function App() {
                         onSelect={() => setAsking(m)}
                       >
                         {m.label}
+                        {m.tag && <span className="text-xs text-muted-foreground">{m.tag}</span>}
                         <span className="ms-auto ps-3 text-xs text-muted-foreground tabular-nums">{mb(m.size)}</span>
                         {/* A download button where the check mark goes; its edge darkens on hover. */}
                         <span
