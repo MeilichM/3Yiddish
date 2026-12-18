@@ -444,10 +444,12 @@ fn catalog_from(root: &Path, manifests: Vec<Manifest>) -> Vec<Listing> {
         .filter_map(|(v, _)| manifest_of(&root.join(v)))
         .filter_map(|m| transcribe_sha(&m))
         .collect();
+    let (manifests, same): (Vec<Manifest>, Vec<Manifest>) =
+        manifests.into_iter().filter(runs_here).partition(|m| {
+            complete(root, m) || transcribe_sha(m).is_none_or(|sha| !have.contains(&sha))
+        });
     let mut list: Vec<Listing> = manifests
         .into_iter()
-        .filter(runs_here)
-        .filter(|m| complete(root, m) || transcribe_sha(m).is_none_or(|sha| !have.contains(&sha)))
         .map(|m| Listing {
             installed: complete(root, &m),
             label: m.label.clone().unwrap_or_else(|| m.version.clone()),
@@ -468,7 +470,14 @@ fn catalog_from(root: &Path, manifests: Vec<Manifest>) -> Vec<Listing> {
                 .as_ref()
                 .and_then(|m| m.engine.clone())
                 .unwrap_or_else(|| "whisper".into());
-            let tag = m.and_then(|m| m.tag);
+            // An older copy of a published model takes the published one's tag ("fast").
+            let tag = m.as_ref().and_then(|m| m.tag.clone()).or_else(|| {
+                let sha = transcribe_sha(m.as_ref()?)?;
+                same.iter()
+                    .find(|p| transcribe_sha(p).as_deref() == Some(sha.as_str()))?
+                    .tag
+                    .clone()
+            });
             list.push(Listing {
                 version,
                 label,
@@ -1543,6 +1552,7 @@ mod tests {
         let versions: Vec<&str> = list.iter().map(|l| l.version.as_str()).collect();
         assert_eq!(versions, ["2026.12.15-frontier-v4", "2026.11.18"]);
         assert_eq!(list[0].tag.as_deref(), Some("slow"));
+        assert_eq!(list[1].tag.as_deref(), Some("fast"));
         assert!(!list[0].installed && list[1].installed);
         std::fs::remove_dir_all(root).unwrap();
     }
