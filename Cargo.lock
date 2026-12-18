@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "three-yiddish"
-version = "0.8.0"
+version = "0.9.8"
 dependencies = [
  "anyhow",
  "arboard",

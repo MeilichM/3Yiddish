@@ -16,10 +16,20 @@ The apps are not signed with a paid certificate, so Windows and macOS warn the f
 The [README](https://github.com/MeilichM/Shreiber#download) shows how to get past that.
 
 **What's in it:** transcribe by talking (click the mic or hold Space) or by dropping in a
-recording; the Frontier 7B speech model; push-to-talk that types Yiddish into any
+recording; TripleU's speech models (Frontier 7B, v3 and v4, Whisper, Omnilingual); push-to-talk that types Yiddish into any
 program (F9 by default); opt-in Contribute; light and dark mode.
 
-**New in 0.8.0: 3Yiddish Desktop is now Shreiber.** Same app, new name, its own project.
+**New in 0.9.8: TripleU's newest speech models.** Shreiber's version now matches the
+3Yiddish engine it is built on.
+- **Frontier v4** and **Frontier v3** in the model menu. v3 is the best at loshn koydesh. Each is
+  an 8.6 GB download and slower than Frontier 7B, so a graphics card helps. Frontier 7B stays the
+  main model; nothing new is downloaded unless you pick it.
+- The menu says what each model is good at ("fast", "slow"), and lists every model even
+  without a connection.
+- Long recordings on Frontier show the words as they come, not only at the end.
+- A recording file that was cut short is transcribed up to where it stops, instead of failing.
+
+**0.8.0: 3Yiddish Desktop is now Shreiber.** Same app, new name, its own project.
 - Updating replaces 3Yiddish Desktop with Shreiber. Your model, recordings and settings carry
   over, and so does starting at sign-in.
 - Push-to-talk pastes again in apps set to the Yiddish/Hebrew keyboard on Windows (the words
